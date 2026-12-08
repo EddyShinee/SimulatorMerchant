@@ -7,6 +7,7 @@ import { useLanguage } from '../context/LanguageContext.jsx'
 import LanguageSwitcher from '../components/LanguageSwitcher.jsx'
 import ThemeToggle from '../components/ThemeToggle.jsx'
 import { AppBrandCentered } from '../components/AppBrand.jsx'
+import { safeApiMessage } from '../utils/safeError.js'
 
 export default function Register() {
   const { register, registerWithTouchId } = useAuth()
@@ -59,7 +60,7 @@ export default function Register() {
       setSuccess(t('auth.registerSuccess'))
       setTimeout(() => navigate('/app', { replace: true }), 600)
     } catch (err) {
-      setError(err.response?.data?.message || t('errors.network'))
+      setError(safeApiMessage(err, t, t('errors.network')))
     } finally {
       setLoading(false)
     }
@@ -81,7 +82,7 @@ export default function Register() {
       if (err?.name === 'NotAllowedError') {
         setError(t('auth.touchIdCancelled'))
       } else {
-        setError(err.response?.data?.message || err.message || t('errors.network'))
+        setError(safeApiMessage(err, t, t('errors.network')))
       }
     } finally {
       setLoading(false)

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { browserSupportsWebAuthn } from '@simplewebauthn/browser'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { useLanguage } from '../../context/LanguageContext.jsx'
+import { safeApiMessage } from '../../utils/safeError.js'
 
 export default function BiometricSettings() {
   const { user, enableTouchId, updateTouchId, disableTouchId, getTouchIdStatus } = useAuth()
@@ -63,7 +64,7 @@ export default function BiometricSettings() {
       if (err?.name === 'NotAllowedError') {
         setTouchIdMsg(t('auth.touchIdCancelled'))
       } else {
-        setTouchIdMsg(err.response?.data?.message || err.message || t('errors.network'))
+        setTouchIdMsg(safeApiMessage(err, t, t('errors.network')))
       }
     } finally {
       setTouchIdBusy(false)

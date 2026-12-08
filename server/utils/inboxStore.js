@@ -244,7 +244,7 @@ export async function saveInboxRequest({
       .select('id, user_id, received_at, method, path, query, headers, body, ip, invoice_no')
       .single()
     if (error) {
-      console.error('[inbox] save failed, falling back to memory', error.message)
+      console.error('[inbox] save failed, falling back to memory', String(error?.message || error || '').replace(/\s+/g, ' ').slice(0, 180))
       return pushMemory(userId, entry)
     }
     pruneInbox(userId).catch(() => {})
@@ -336,7 +336,7 @@ export async function listInboxRequests(userId, opts = {}) {
 
   const { data, error, count } = await q
   if (error) {
-    console.error('[inbox] list failed', error.message)
+    console.error('[inbox] list failed', String(error?.message || error || '').replace(/\s+/g, ' ').slice(0, 180))
     const filtered = filterMemory(collectMemory(userId), { invoiceNo, from, to, method, pathFilter })
     const total = filtered.length
     return {
@@ -399,7 +399,7 @@ export async function countInboxSince(userId, sinceIso) {
 
   const { count, error } = await q
   if (error) {
-    console.error('[inbox] count failed', error.message)
+    console.error('[inbox] count failed', String(error?.message || error || '').replace(/\s+/g, ' ').slice(0, 180))
     return 0
   }
   return count || 0

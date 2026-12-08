@@ -2,6 +2,7 @@ import crypto from 'crypto'
 import bcrypt from 'bcryptjs'
 import { getSupabaseAdmin, isMerchantStoreConfigured } from './merchantStore.js'
 import { isSupabaseConfigured } from './supabaseClient.js'
+import { briefError, isUpstreamOutage, SERVICE_HINT } from './publicError.js'
 import { createUser, findUserByEmail, findUserById, initUsersDb, updateUserPasswordHash } from './usersDb.js'
 import {
   FEATURE_KEYS,
@@ -72,7 +73,7 @@ async function countActiveAdmins() {
       .eq('role', ROLES.admin)
       .neq('status', USER_STATUS.blocked)
     if (error) {
-      console.error('[access] count admins', error.message)
+      console.error('[access] count admins', briefError(error))
       return [...memoryProfiles.values()].filter(
         (p) => p.role === ROLES.admin && normalizeStatus(p.status) !== USER_STATUS.blocked
       ).length
@@ -145,7 +146,7 @@ export async function ensureAppProfile({ id, email }) {
     .single()
 
   if (error) {
-    console.error('[access] ensure profile', error.message)
+    console.error('[access] ensure profile', briefError(error))
     return mapProfile({
       id: uid,
       email: mail,
@@ -167,7 +168,7 @@ export async function getFeatureMap() {
     .from('app_features')
     .select('key, enabled, admin_enabled, member_enabled')
   if (error) {
-    console.error('[access] list features', error.message)
+    console.error('[access] list features', briefError(error))
     return normalizeFeatureMap({})
   }
   return mapFeatureRows(data)
@@ -209,7 +210,7 @@ export async function setFeatureEnabled(key, role, enabled, updatedBy) {
     .single()
 
   if (error) {
-    console.error('[access] update feature', error.message)
+    console.error('[access] update feature', briefError(error))
     throw new Error('Failed to update feature flag.')
   }
   return {
@@ -228,7 +229,7 @@ export async function listAppUsers() {
     .select(PROFILE_COLUMNS)
     .order('email', { ascending: true })
   if (error) {
-    console.error('[access] list users', error.message)
+    console.error('[access] list users', briefError(error))
     throw new Error('Failed to load users.')
   }
   return (data || []).map(mapProfile)
@@ -291,7 +292,7 @@ export async function setUserRole(userId, role, actorId) {
     .single()
 
   if (error) {
-    console.error('[access] set role', error.message, actorId)
+    console.error('[access] set role', briefError(error), actorId)
     throw new Error('Failed to update role.')
   }
   return mapProfile(data)
@@ -309,7 +310,7 @@ export async function getAppProfile(userId) {
     .eq('id', uid)
     .maybeSingle()
   if (error) {
-    console.error('[access] get profile', error.message)
+    console.error('[access] get profile', briefError(error))
     return null
   }
   return mapProfile(data)
@@ -328,7 +329,7 @@ export async function recordLastLogin(userId) {
     return
   }
   const { error } = await getSupabaseAdmin().from('app_profiles').update({ last_login_at: ts }).eq('id', uid)
-  if (error) console.error('[access] last login', error.message)
+  if (error) console.error('[access] last login', briefError(error))
 }
 
 export async function touchProfileUpdated(userId) {
@@ -344,7 +345,7 @@ export async function touchProfileUpdated(userId) {
     return
   }
   const { error } = await getSupabaseAdmin().from('app_profiles').update({ updated_at: ts }).eq('id', uid)
-  if (error) console.error('[access] touch updated', error.message)
+  if (error) console.error('[access] touch updated', briefError(error))
 }
 
 export async function assertAccountActive(userId) {
@@ -425,7 +426,7 @@ export async function setUserStatus(userId, status, actorId) {
     .single()
 
   if (error) {
-    console.error('[access] set status', error.message, actor)
+    console.error('[access] set status', briefError(error), actor)
     throw new Error('Failed to update status.')
   }
   return mapProfile(data)
@@ -450,13 +451,20 @@ export async function setUserPassword(userId, password) {
   if (isSupabaseConfigured()) {
     const admin = getSupabaseAdmin()
     if (!admin) {
-      const err = new Error('Supabase service role is required to update passwords.')
+      console.error('[access] service role missing for password update')
+      const err = new Error(SERVICE_HINT)
       err.code = 'STORE_UNAVAILABLE'
       throw err
     }
     const { error } = await admin.auth.admin.updateUserById(uid, { password: pwd })
     if (error) {
-      const err = new Error(error.message || 'Failed to update password.')
+      console.error('[access] update password', briefError(error))
+      if (isUpstreamOutage(error)) {
+        const err = new Error(SERVICE_HINT)
+        err.code = 'SERVICE_UNAVAILABLE'
+        throw err
+      }
+      const err = new Error('Could not update the password.')
       err.code = 'UPDATE_FAILED'
       throw err
     }
@@ -501,7 +509,8 @@ export async function createAppUser({ email, password, role }) {
   if (isSupabaseConfigured()) {
     const admin = getSupabaseAdmin()
     if (!admin) {
-      const err = new Error('Supabase service role is required to create users.')
+      console.error('[access] service role missing for create user')
+      const err = new Error(SERVICE_HINT)
       err.code = 'STORE_UNAVAILABLE'
       throw err
     }
@@ -511,8 +520,14 @@ export async function createAppUser({ email, password, role }) {
       email_confirm: true,
     })
     if (error) {
+      console.error('[access] create user', briefError(error))
+      if (isUpstreamOutage(error)) {
+        const err = new Error(SERVICE_HINT)
+        err.code = 'SERVICE_UNAVAILABLE'
+        throw err
+      }
       const taken = /already|registered|exists/i.test(error.message || '')
-      const err = new Error(taken ? 'An account with this email already exists.' : error.message)
+      const err = new Error(taken ? 'An account with this email already exists.' : 'Could not create the account.')
       err.code = taken ? 'EMAIL_TAKEN' : 'CREATE_FAILED'
       throw err
     }

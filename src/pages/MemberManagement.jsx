@@ -5,6 +5,7 @@ import { useAccess } from '../context/AccessContext.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useLanguage } from '../context/LanguageContext.jsx'
 import { ROLES, USER_STATUS } from '../config/accessControl.js'
+import { safeApiMessage } from '../utils/safeError.js'
 
 function formatDate(value, locale) {
   if (!value) return '—'
@@ -91,7 +92,7 @@ export default function MemberManagement() {
       const { data } = await api.get('/api/access/users')
       setUsers(data.users || [])
     } catch (err) {
-      setError(err.response?.data?.message || t('members.loadError'))
+      setError(safeApiMessage(err, t, t('members.loadError')))
     } finally {
       setLoading(false)
     }
@@ -134,7 +135,7 @@ export default function MemberManagement() {
       await loadUsers()
       await refresh()
     } catch (err) {
-      setError(err.response?.data?.message || t('access.saveError'))
+      setError(safeApiMessage(err, t, t('access.saveError')))
     } finally {
       setSavingUser('')
     }
@@ -158,7 +159,7 @@ export default function MemberManagement() {
       setMessage(t('members.statusSaved'))
       await loadUsers()
     } catch (err) {
-      setError(err.response?.data?.message || t('access.saveError'))
+      setError(safeApiMessage(err, t, t('access.saveError')))
     } finally {
       setSavingUser('')
     }
@@ -196,7 +197,7 @@ export default function MemberManagement() {
       setResetConfirm('')
       await loadUsers()
     } catch (err) {
-      setPasswordFormError(err.response?.data?.message || t('members.passwordError'))
+      setPasswordFormError(safeApiMessage(err, t, t('members.passwordError')))
     } finally {
       setResetting(false)
     }
@@ -229,7 +230,7 @@ export default function MemberManagement() {
       setMessage(t('members.addAccountSuccess', { email: data?.user?.email || newEmail.trim() }))
       await loadUsers()
     } catch (err) {
-      setError(err.response?.data?.message || t('members.addAccountError'))
+      setError(safeApiMessage(err, t, t('members.addAccountError')))
     } finally {
       setCreating(false)
     }

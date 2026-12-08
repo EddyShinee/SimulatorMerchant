@@ -7,6 +7,7 @@ import { useLanguage } from '../context/LanguageContext.jsx'
 import LanguageSwitcher from '../components/LanguageSwitcher.jsx'
 import ThemeToggle from '../components/ThemeToggle.jsx'
 import { AppBrandCentered } from '../components/AppBrand.jsx'
+import { safeApiMessage } from '../utils/safeError.js'
 
 export default function Login() {
   const { login, loginWithTouchId } = useAuth()
@@ -50,7 +51,7 @@ export default function Login() {
       await login(email, password)
       navigate(from, { replace: true })
     } catch (err) {
-      setError(err.response?.data?.message || t('errors.network'))
+      setError(safeApiMessage(err, t, t('errors.network')))
     } finally {
       setLoading(false)
     }
@@ -66,7 +67,7 @@ export default function Login() {
       if (err?.name === 'NotAllowedError') {
         setError(t('auth.touchIdCancelled'))
       } else {
-        setError(err.response?.data?.message || err.message || t('errors.network'))
+        setError(safeApiMessage(err, t, t('errors.network')))
       }
     } finally {
       setLoading(false)

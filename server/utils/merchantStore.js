@@ -43,9 +43,8 @@ export function isMerchantStoreConfigured() {
 }
 
 function storeUnavailableError() {
-  const err = new Error(
-    'Merchant vault storage is not configured. Set SUPABASE_SERVICE_ROLE_KEY or DATABASE_URL on the server.'
-  )
+  console.error('[merchants] vault store is not configured')
+  const err = new Error('The service is temporarily unavailable. Please try again in a few minutes.')
   err.code = 'STORE_UNAVAILABLE'
   return err
 }

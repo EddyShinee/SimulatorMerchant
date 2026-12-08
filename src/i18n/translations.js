@@ -980,6 +980,7 @@ export const translations = {
     errors: {
       generic: 'Đã xảy ra lỗi. Vui lòng thử lại.',
       network: 'Không thể kết nối tới máy chủ.',
+      serviceUnavailable: 'Dịch vụ đang tạm gián đoạn. Vui lòng thử lại sau vài phút.',
     },
   },
   en: {
@@ -1966,6 +1967,7 @@ export const translations = {
     errors: {
       generic: 'Something went wrong. Please try again.',
       network: 'Unable to reach the server.',
+      serviceUnavailable: 'The service is temporarily unavailable. Please try again in a few minutes.',
     },
   },
 }

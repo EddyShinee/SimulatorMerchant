@@ -10,6 +10,13 @@ import {
   updateUserPasswordHash,
 } from '../utils/usersDb.js'
 import { getSupabase, isSupabaseConfigured } from '../utils/supabaseClient.js'
+import {
+  briefError,
+  isUpstreamOutage,
+  publicClientMessage,
+  SERVICE_HINT,
+  serviceUnavailable,
+} from '../utils/publicError.js'
 import { getSupabaseAdmin } from '../utils/merchantStore.js'
 import {
   buildAuthRegisterOptions,
@@ -44,6 +51,10 @@ async function authUserPayload(user, { login = false } = {}) {
 }
 
 function webauthnError(res, err, fallback) {
+  if (isUpstreamOutage(err) || err?.code === 'STORE_UNAVAILABLE' || err?.code === 'SERVICE_UNAVAILABLE') {
+    console.error('[auth:webauthn]', err?.code || err?.name || '', briefError(err))
+    return serviceUnavailable(res)
+  }
   const code = err?.code || 'SERVER_ERROR'
   const status =
     code === 'EMAIL_TAKEN'
@@ -59,14 +70,71 @@ function webauthnError(res, err, fallback) {
           ? 403
           : code === 'ACCOUNT_BLOCKED'
             ? 403
-          : code === 'STORE_UNAVAILABLE'
-            ? 503
             : 500
-  console.error('[auth:webauthn]', code, err?.message)
+  if (status >= 500) console.error('[auth:webauthn]', code, briefError(err))
   return res.status(status).json({
     error: code,
-    message: err?.message || fallback,
+    message: publicClientMessage(err, fallback),
   })
+}
+
+function rateLimited(res) {
+  return res.status(429).json({
+    error: 'RATE_LIMITED',
+    message: 'Too many attempts. Please try again in a few minutes.',
+  })
+}
+
+/** Map a Supabase Auth error to a short client message. Never forwards gateway HTML. */
+function supabaseAuthFailure(res, error, kind) {
+  console.error('[auth] upstream', error?.name || '', error?.status || error?.code || '', briefError(error))
+  if (isUpstreamOutage(error)) return serviceUnavailable(res)
+
+  const raw = String(error?.message || '')
+  const code = String(error?.code || '')
+  if (code === 'over_request_rate_limit' || /rate limit|too many/i.test(raw)) {
+    return rateLimited(res)
+  }
+
+  if (kind === 'login') {
+    if (code === 'email_not_confirmed' || /not confirmed|confirm your email/i.test(raw)) {
+      return res.status(401).json({
+        error: 'EMAIL_NOT_CONFIRMED',
+        message:
+          'Email not confirmed. In Supabase Dashboard → Authentication → Providers → Email, turn OFF “Confirm email”.',
+      })
+    }
+    return res.status(401).json({
+      error: 'INVALID_CREDENTIALS',
+      message: 'Email or password is incorrect.',
+    })
+  }
+
+  if (kind === 'register') {
+    if (code === 'user_already_exists' || /already|registered|exists/i.test(raw)) {
+      return res.status(409).json({
+        error: 'EMAIL_TAKEN',
+        message: 'An account with this email already exists.',
+      })
+    }
+    if (code === 'weak_password' || /password/i.test(raw)) {
+      return res.status(400).json({
+        error: 'WEAK_PASSWORD',
+        message: 'Password must be at least 6 characters.',
+      })
+    }
+  }
+
+  if (kind === 'password') {
+    const message = publicClientMessage(error, 'Could not update the password.')
+    if (message === SERVICE_HINT) return serviceUnavailable(res)
+    return res.status(400).json({
+      error: code === 'weak_password' ? 'WEAK_PASSWORD' : 'UPDATE_FAILED',
+      message,
+    })
+  }
+
+  return serviceUnavailable(res)
 }
 
 // Warm local DB only when Supabase is not configured.
@@ -97,19 +165,10 @@ router.post('/register', async (req, res) => {
     const supabase = getSupabase()
     if (supabase) {
       const { data, error } = await supabase.auth.signUp({ email, password })
-      if (error) {
-        const msg = error.message || 'Registration failed.'
-        const taken = /already|registered|exists/i.test(msg)
-        return res.status(taken ? 409 : 400).json({
-          error: taken ? 'EMAIL_TAKEN' : 'REGISTER_FAILED',
-          message: taken ? 'An account with this email already exists.' : msg,
-        })
-      }
+      if (error) return supabaseAuthFailure(res, error, 'register')
       if (!data.user) {
-        return res.status(400).json({
-          error: 'REGISTER_FAILED',
-          message: 'Registration did not return a user. Check Supabase Auth settings.',
-        })
+        console.error('[auth] register returned no user')
+        return serviceUnavailable(res)
       }
 
       const user = { id: data.user.id, email: data.user.email || email }
@@ -139,11 +198,15 @@ router.post('/register', async (req, res) => {
 
     const token = signToken(user)
     return res.status(201).json({ token, user: await authUserPayload(user, { login: true }) })
-  } catch (err) {
+    } catch (err) {
     if (err?.code === 'FEATURE_DISABLED') {
-      return res.status(403).json({ error: 'FEATURE_DISABLED', message: err.message })
+      return res.status(403).json({ error: 'FEATURE_DISABLED', message: publicClientMessage(err, 'Registration is disabled.') })
     }
-    console.error('register error', err)
+    if (isUpstreamOutage(err) || err?.code === 'SERVICE_UNAVAILABLE' || err?.code === 'STORE_UNAVAILABLE') {
+      console.error('register error', briefError(err))
+      return serviceUnavailable(res)
+    }
+    console.error('register error', briefError(err))
     return res.status(500).json({ error: 'SERVER_ERROR', message: 'Something went wrong.' })
   }
 })
@@ -158,13 +221,10 @@ router.post('/login', async (req, res) => {
     if (supabase) {
       const { data, error } = await supabase.auth.signInWithPassword({ email, password })
       if (error || !data.user) {
-        const msg = error?.message || 'Email or password is incorrect.'
-        const unconfirmed = /confirm|not confirmed/i.test(msg)
+        if (error) return supabaseAuthFailure(res, error, 'login')
         return res.status(401).json({
-          error: unconfirmed ? 'EMAIL_NOT_CONFIRMED' : 'INVALID_CREDENTIALS',
-          message: unconfirmed
-            ? 'Email not confirmed. In Supabase Dashboard → Authentication → Providers → Email, turn OFF “Confirm email”.'
-            : msg,
+          error: 'INVALID_CREDENTIALS',
+          message: 'Email or password is incorrect.',
         })
       }
 
@@ -192,9 +252,13 @@ router.post('/login', async (req, res) => {
     return res.json({ token, user: await authUserPayload(user, { login: true }) })
   } catch (err) {
     if (err?.code === 'ACCOUNT_BLOCKED') {
-      return res.status(403).json({ error: 'ACCOUNT_BLOCKED', message: err.message })
+      return res.status(403).json({ error: 'ACCOUNT_BLOCKED', message: publicClientMessage(err, 'This account is blocked.') })
     }
-    console.error('login error', err)
+    if (isUpstreamOutage(err) || err?.code === 'SERVICE_UNAVAILABLE' || err?.code === 'STORE_UNAVAILABLE') {
+      console.error('login error', briefError(err))
+      return serviceUnavailable(res)
+    }
+    console.error('login error', briefError(err))
     return res.status(500).json({ error: 'SERVER_ERROR', message: 'Something went wrong.' })
   }
 })
@@ -234,6 +298,7 @@ router.patch('/password', requireAuth, async (req, res) => {
         password: currentPassword,
       })
       if (verifyError || !sessionData?.user) {
+        if (isUpstreamOutage(verifyError)) return supabaseAuthFailure(res, verifyError, 'password')
         return res.status(401).json({
           error: 'INVALID_CREDENTIALS',
           message: 'Current password is incorrect.',
@@ -243,20 +308,10 @@ router.patch('/password', requireAuth, async (req, res) => {
       const admin = getSupabaseAdmin()
       if (admin) {
         const { error } = await admin.auth.admin.updateUserById(userId, { password: newPassword })
-        if (error) {
-          return res.status(400).json({
-            error: 'UPDATE_FAILED',
-            message: error.message || 'Failed to update password.',
-          })
-        }
+        if (error) return supabaseAuthFailure(res, error, 'password')
       } else {
         const { error } = await supabase.auth.updateUser({ password: newPassword })
-        if (error) {
-          return res.status(400).json({
-            error: 'UPDATE_FAILED',
-            message: error.message || 'Failed to update password.',
-          })
-        }
+        if (error) return supabaseAuthFailure(res, error, 'password')
       }
 
       await touchProfileUpdated(userId)
@@ -283,7 +338,11 @@ router.patch('/password', requireAuth, async (req, res) => {
     await touchProfileUpdated(user.id)
     return res.json({ ok: true })
   } catch (err) {
-    console.error('change password error', err)
+    if (isUpstreamOutage(err) || err?.code === 'SERVICE_UNAVAILABLE' || err?.code === 'STORE_UNAVAILABLE') {
+      console.error('change password error', briefError(err))
+      return serviceUnavailable(res)
+    }
+    console.error('change password error', briefError(err))
     return res.status(500).json({ error: 'SERVER_ERROR', message: 'Something went wrong.' })
   }
 })
@@ -395,7 +454,11 @@ router.get('/me', async (req, res) => {
     const user = await authUserPayload({ id: req.user.sub, email: req.user.email })
     return res.json({ user })
   } catch (err) {
-    console.error('[auth:me]', err)
+    if (isUpstreamOutage(err) || err?.code === 'SERVICE_UNAVAILABLE' || err?.code === 'STORE_UNAVAILABLE') {
+      console.error('[auth:me]', briefError(err))
+      return serviceUnavailable(res)
+    }
+    console.error('[auth:me]', briefError(err))
     return res.status(500).json({ error: 'SERVER_ERROR', message: 'Failed to load profile.' })
   }
 })

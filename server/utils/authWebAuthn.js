@@ -27,7 +27,20 @@ import {
   getSupabaseAdmin,
 } from './merchantStore.js'
 import { getSupabase, isSupabaseConfigured } from './supabaseClient.js'
+import { briefError, isUpstreamOutage, SERVICE_HINT } from './publicError.js'
 import { createUser, findUserByEmail, initUsersDb } from './usersDb.js'
+
+function providerAuthError(error) {
+  console.error('[auth] provider', briefError(error))
+  if (!isUpstreamOutage(error) && /already|registered|exists/i.test(error?.message || '')) {
+    const err = new Error('An account with this email already exists.')
+    err.code = 'EMAIL_TAKEN'
+    return err
+  }
+  const err = new Error(SERVICE_HINT)
+  err.code = 'SERVICE_UNAVAILABLE'
+  return err
+}
 
 function randomPassword() {
   return `${crypto.randomBytes(24).toString('base64url')}Aa1!`
@@ -40,6 +53,7 @@ async function ensureAuthUser(email) {
     const admin = getSupabaseAdmin()
     if (admin) {
       const { data: listed, error: listErr } = await admin.auth.admin.listUsers({ page: 1, perPage: 200 })
+      if (listErr && isUpstreamOutage(listErr)) throw providerAuthError(listErr)
       if (!listErr) {
         const existing = (listed?.users || []).find(
           (u) => String(u.email || '').toLowerCase() === normalized
@@ -56,12 +70,7 @@ async function ensureAuthUser(email) {
         password: randomPassword(),
         email_confirm: true,
       })
-      if (error) {
-        const taken = /already|registered|exists/i.test(error.message || '')
-        const err = new Error(taken ? 'An account with this email already exists.' : error.message)
-        err.code = taken ? 'EMAIL_TAKEN' : 'REGISTER_FAILED'
-        throw err
-      }
+      if (error) throw providerAuthError(error)
       return { id: data.user.id, email: data.user.email || normalized }
     }
 
@@ -70,15 +79,11 @@ async function ensureAuthUser(email) {
       email: normalized,
       password: randomPassword(),
     })
-    if (error) {
-      const taken = /already|registered|exists/i.test(error.message || '')
-      const err = new Error(taken ? 'An account with this email already exists.' : error.message)
-      err.code = taken ? 'EMAIL_TAKEN' : 'REGISTER_FAILED'
-      throw err
-    }
+    if (error) throw providerAuthError(error)
     if (!data.user) {
-      const err = new Error('Registration did not return a user.')
-      err.code = 'REGISTER_FAILED'
+      console.error('[auth] passkey register returned no user')
+      const err = new Error(SERVICE_HINT)
+      err.code = 'SERVICE_UNAVAILABLE'
       throw err
     }
     return { id: data.user.id, email: data.user.email || normalized }
@@ -136,9 +141,8 @@ async function findAuthUserByEmail(email) {
 
 export function assertPasskeyStoreReady() {
   if (!isMerchantStoreConfigured()) {
-    const err = new Error(
-      'Passkey storage is not configured. Set SUPABASE_SERVICE_ROLE_KEY or DATABASE_URL.'
-    )
+    console.error('[auth] passkey store is not configured')
+    const err = new Error(SERVICE_HINT)
     err.code = 'STORE_UNAVAILABLE'
     throw err
   }

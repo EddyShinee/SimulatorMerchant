@@ -8,6 +8,7 @@ import {
   pageEnvToVaultEnv,
   setVaultUnlockToken,
 } from '../utils/merchantVault.js'
+import { safeApiMessage } from '../utils/safeError.js'
 
 function maskKey(key) {
   const s = String(key || '')
@@ -99,7 +100,7 @@ export default function MerchantVaultPicker({
     } catch (err) {
       setConfigured(false)
       setBiometricEnabled(false)
-      setError(err.response?.data?.message || t('merchantVault.loadError'))
+      setError(safeApiMessage(err, t, t('merchantVault.loadError')))
       return null
     }
   }, [t])
@@ -122,7 +123,7 @@ export default function MerchantVaultPicker({
         setUnlocked(false)
         setItems([])
       } else {
-        setError(err.response?.data?.message || t('merchantVault.loadError'))
+        setError(safeApiMessage(err, t, t('merchantVault.loadError')))
       }
     } finally {
       setLoading(false)
@@ -189,7 +190,7 @@ export default function MerchantVaultPicker({
       setConfirmPassword('')
       await loadItems()
     } catch (err) {
-      setError(err.response?.data?.message || t('merchantVault.createError'))
+      setError(safeApiMessage(err, t, t('merchantVault.createError')))
     } finally {
       setLoading(false)
     }
@@ -207,7 +208,7 @@ export default function MerchantVaultPicker({
       await loadItems()
       await refreshStatus()
     } catch (err) {
-      setError(err.response?.data?.message || t('merchantVault.unlockError'))
+      setError(safeApiMessage(err, t, t('merchantVault.unlockError')))
     } finally {
       setLoading(false)
     }
@@ -236,7 +237,7 @@ export default function MerchantVaultPicker({
       if (err?.name === 'NotAllowedError') {
         setError(t('merchantVault.biometricCancelled'))
       } else {
-        setError(err.response?.data?.message || err.message || t('merchantVault.biometricError'))
+        setError(safeApiMessage(err, t, t('merchantVault.biometricError')))
       }
     } finally {
       setLoading(false)
@@ -267,7 +268,7 @@ export default function MerchantVaultPicker({
       if (err?.name === 'NotAllowedError') {
         setError(t('merchantVault.biometricCancelled'))
       } else {
-        setError(err.response?.data?.message || err.message || t('merchantVault.biometricRegisterError'))
+        setError(safeApiMessage(err, t, t('merchantVault.biometricRegisterError')))
       }
     } finally {
       setLoading(false)
@@ -282,7 +283,7 @@ export default function MerchantVaultPicker({
       await api.delete('/api/merchants/vault/webauthn', { headers: vaultHeaders() })
       setBiometricEnabled(false)
     } catch (err) {
-      setError(err.response?.data?.message || t('merchantVault.biometricRemoveError'))
+      setError(safeApiMessage(err, t, t('merchantVault.biometricRemoveError')))
     } finally {
       setLoading(false)
     }
@@ -355,7 +356,7 @@ export default function MerchantVaultPicker({
       setForm(emptyForm())
       await loadItems()
     } catch (err) {
-      setError(err.response?.data?.message || t('merchantVault.saveError'))
+      setError(safeApiMessage(err, t, t('merchantVault.saveError')))
     } finally {
       setLoading(false)
     }
@@ -369,7 +370,7 @@ export default function MerchantVaultPicker({
       await api.delete(`/api/merchants/${id}`, { headers: vaultHeaders() })
       await loadItems()
     } catch (err) {
-      setError(err.response?.data?.message || t('merchantVault.deleteError'))
+      setError(safeApiMessage(err, t, t('merchantVault.deleteError')))
     } finally {
       setLoading(false)
     }

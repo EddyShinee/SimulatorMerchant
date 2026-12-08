@@ -21,6 +21,7 @@ import {
   finishVaultUnlock,
   deletePasskeys,
 } from '../utils/authWebAuthn.js'
+import { briefError, isUpstreamOutage, publicClientMessage, serviceUnavailable } from '../utils/publicError.js'
 
 const router = express.Router()
 
@@ -35,11 +36,7 @@ function userId(req) {
 }
 
 function storeNotReady(res) {
-  return res.status(503).json({
-    error: 'STORE_UNAVAILABLE',
-    message:
-      'Merchant vault storage is not configured. Set SUPABASE_SERVICE_ROLE_KEY or DATABASE_URL on the server.',
-  })
+  return serviceUnavailable(res)
 }
 
 function signVaultToken(uid) {
@@ -75,7 +72,10 @@ function requireVaultUnlock(req, res, next) {
 }
 
 function handleStoreError(res, err, fallbackMessage) {
-  if (err?.code === 'STORE_UNAVAILABLE') return storeNotReady(res)
+  if (isUpstreamOutage(err) || err?.code === 'STORE_UNAVAILABLE' || err?.code === 'SERVICE_UNAVAILABLE') {
+    console.error('[merchants]', briefError(err))
+    return serviceUnavailable(res)
+  }
   const msg = String(err?.message || err?.details || '')
   const code = String(err?.code || '')
   if (code === '23505' || /duplicate|unique/i.test(msg)) {
@@ -84,8 +84,8 @@ function handleStoreError(res, err, fallbackMessage) {
       message: 'This Merchant ID already exists for that environment.',
     })
   }
-  console.error('[merchants]', err)
-  return res.status(500).json({ error: 'SERVER_ERROR', message: fallbackMessage })
+  console.error('[merchants]', briefError(err))
+  return res.status(500).json({ error: 'SERVER_ERROR', message: publicClientMessage(err, fallbackMessage) })
 }
 
 // GET /api/merchants/vault
@@ -213,17 +213,13 @@ router.post('/vault/webauthn/register/options', requireVaultUnlock, async (req, 
     const result = await buildAuthEnrollOptions(req, userId(req), req.user?.email)
     return res.json(result)
   } catch (err) {
-    console.error('[webauthn:register/options]', err?.code || err?.name, err?.message, err)
-    if (err?.code === 'STORE_UNAVAILABLE' || err?.code === 'BAD_REQUEST') {
-      return res.status(err.code === 'STORE_UNAVAILABLE' ? 503 : 400).json({
+    if (err?.code === 'BAD_REQUEST') {
+      return res.status(400).json({
         error: err.code,
-        message: err.message,
+        message: publicClientMessage(err, 'Could not start biometric registration.'),
       })
     }
-    return res.status(500).json({
-      error: 'WEBAUTHN_OPTIONS_FAILED',
-      message: err?.message || 'Failed to start biometric registration.',
-    })
+    return handleStoreError(res, err, 'Could not start biometric registration.')
   }
 })
 
@@ -240,17 +236,13 @@ router.post('/vault/webauthn/register', requireVaultUnlock, async (req, res) => 
     })
     return res.json({ ok: true, biometricEnabled: true })
   } catch (err) {
-    console.error('[webauthn:register]', err?.code || err?.name, err?.message)
-    if (err?.code === 'BAD_REQUEST' || err?.code === 'INVALID_CHALLENGE' || err?.code === 'STORE_UNAVAILABLE') {
-      return res.status(err.code === 'STORE_UNAVAILABLE' ? 503 : 400).json({
+    if (err?.code === 'BAD_REQUEST' || err?.code === 'INVALID_CHALLENGE' || err?.code === 'WEBAUTHN_FAILED') {
+      return res.status(400).json({
         error: err.code,
-        message: err.message,
+        message: publicClientMessage(err, 'Could not register biometric.'),
       })
     }
-    if (err?.code === 'WEBAUTHN_FAILED') {
-      return res.status(400).json({ error: 'WEBAUTHN_FAILED', message: err.message })
-    }
-    return handleStoreError(res, err, 'Failed to register biometric.')
+    return handleStoreError(res, err, 'Could not register biometric.')
   }
 })
 
@@ -272,11 +264,7 @@ router.post('/vault/webauthn/auth/options', async (req, res) => {
           'Touch ID is not set up yet. Unlock with password, then enable Touch ID (same credential used for login).',
       })
     }
-    console.error('[webauthn:auth/options]', err?.code || err?.name, err?.message, err)
-    return res.status(500).json({
-      error: 'WEBAUTHN_OPTIONS_FAILED',
-      message: err?.message || 'Failed to start biometric unlock.',
-    })
+    return handleStoreError(res, err, 'Could not start biometric unlock.')
   }
 })
 
@@ -291,14 +279,19 @@ router.post('/vault/webauthn/unlock', async (req, res) => {
     })
     return res.json({ unlockToken: signVaultToken(userId(req)) })
   } catch (err) {
-    console.error('[webauthn:unlock]', err?.code || err?.name, err?.message)
-    if (err?.code === 'BAD_REQUEST' || err?.code === 'INVALID_CHALLENGE') {
-      return res.status(400).json({ error: err.code, message: err.message })
+    if (
+      err?.code === 'BAD_REQUEST' ||
+      err?.code === 'INVALID_CHALLENGE' ||
+      err?.code === 'NO_BIOMETRIC' ||
+      err?.code === 'UNKNOWN_CREDENTIAL' ||
+      err?.code === 'WEBAUTHN_FAILED'
+    ) {
+      return res.status(400).json({
+        error: err.code,
+        message: publicClientMessage(err, 'Could not unlock with biometric.'),
+      })
     }
-    if (err?.code === 'NO_BIOMETRIC' || err?.code === 'UNKNOWN_CREDENTIAL' || err?.code === 'WEBAUTHN_FAILED') {
-      return res.status(400).json({ error: err.code, message: err.message })
-    }
-    return handleStoreError(res, err, 'Failed to unlock with biometric.')
+    return handleStoreError(res, err, 'Could not unlock with biometric.')
   }
 })
 

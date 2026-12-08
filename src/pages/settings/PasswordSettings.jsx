@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { useLanguage } from '../../context/LanguageContext.jsx'
+import { safeApiMessage } from '../../utils/safeError.js'
 
 export default function PasswordSettings() {
   const { changePassword } = useAuth()
@@ -38,7 +39,7 @@ export default function PasswordSettings() {
       setConfirmPassword('')
       setPasswordMsg(t('settings.passwordSaved'))
     } catch (err) {
-      setPasswordError(err.response?.data?.message || err.message || t('errors.network'))
+      setPasswordError(safeApiMessage(err, t, t('errors.network')))
     } finally {
       setPasswordBusy(false)
     }

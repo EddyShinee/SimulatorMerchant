@@ -3,6 +3,7 @@ import api from '../api/client.js'
 import { useAccess } from '../context/AccessContext.jsx'
 import { useLanguage } from '../context/LanguageContext.jsx'
 import { ROLES, normalizeFeatureEntry } from '../config/accessControl.js'
+import { safeApiMessage } from '../utils/safeError.js'
 
 export default function AccessControl({ embedded = false }) {
   const { t } = useLanguage()
@@ -25,7 +26,7 @@ export default function AccessControl({ embedded = false }) {
       setMessage(t('access.featureSaved'))
       await refresh()
     } catch (err) {
-      setError(err.response?.data?.message || t('access.saveError'))
+      setError(safeApiMessage(err, t, t('access.saveError')))
     } finally {
       setSavingKey('')
     }
