@@ -4,7 +4,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
-  Legend,
+  LabelList,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -12,7 +12,14 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { STATUS_COLORS } from '../../config/analysisConfig.js'
+import { statusColor } from '../../config/analysisConfig.js'
+import ChartFrame from './ChartFrame.jsx'
+import {
+  formatCompactNumber,
+  formatPercentLabel,
+  truncateTick,
+  valueLabelContent,
+} from './chartLabels.jsx'
 
 function pivotSeries(data, valueKey) {
   const buckets = [...new Set(data.map((d) => d.bucket))].sort()
@@ -29,6 +36,19 @@ function pivotSeries(data, valueKey) {
   }
 }
 
+function defaultLabelFormatter(valueKey, valueFormatter) {
+  if (valueKey === 'rate' || valueKey === 'srRate') return formatPercentLabel
+  if (typeof valueFormatter === 'function') {
+    return (v) => {
+      const formatted = valueFormatter(v)
+      if (typeof formatted === 'string' && formatted.includes('%')) return formatPercentLabel(v)
+      if (typeof formatted === 'string' && /VND/i.test(formatted)) return formatCompactNumber(v)
+      return formatCompactNumber(v)
+    }
+  }
+  return formatCompactNumber
+}
+
 export default function StatusTimeChart({
   data,
   valueKey = 'count',
@@ -38,84 +58,159 @@ export default function StatusTimeChart({
   stacked = false,
   yMax,
   valueFormatter = (v) => v,
+  xAxisLabel,
+  yAxisLabel,
+  exportChapter = '',
 }) {
-  const { chartData, statuses } = pivotSeries(data, valueKey)
-  if (!chartData.length) {
+  const { chartData: pivoted, statuses } = pivotSeries(data, valueKey)
+  if (!pivoted.length) {
     return <p className="text-sm text-slate-400">No chart data</p>
   }
 
+  const chartData = pivoted.map((row) => ({
+    ...row,
+    __total: statuses.reduce((sum, status) => sum + (Number(row[status]) || 0), 0),
+  }))
+
+  const labelFmt = defaultLabelFormatter(valueKey, valueFormatter)
+  const dense = statuses.length > 4 || chartData.length > 16
+  const labelContent = valueLabelContent(labelFmt, { fontSize: dense ? 9 : 10 })
+  const showAllXTicks = chartData.length <= 24
+  // Always show point/segment labels by default (zeros skipped in renderer)
+  const showPointLabels = true
+  const showTotalLabels = chartType === 'Bar'
+
   const common = {
     data: chartData,
-    margin: { top: 8, right: 16, left: 8, bottom: 8 },
+    margin: {
+      top: 40,
+      right: 20,
+      left: yAxisLabel || yLabel ? 48 : 12,
+      bottom: xAxisLabel ? 40 : 28,
+    },
   }
 
-  const renderSeries = (ChartComponent, seriesType) =>
-    statuses.map((status) => (
-      <ChartComponent
-        key={status}
-        type={seriesType}
-        dataKey={status}
-        name={status}
-        stackId={stacked ? 'a' : undefined}
-        fill={STATUS_COLORS[status] || undefined}
-        stroke={STATUS_COLORS[status] || undefined}
-        dot={seriesType === 'monotone' ? { r: 3 } : undefined}
+  const axes = (
+    <>
+      <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
+      <XAxis
+        dataKey="bucket"
+        tick={{ fontSize: 10 }}
+        interval={showAllXTicks ? 0 : 'preserveStartEnd'}
+        angle={showAllXTicks && chartData.length > 8 ? -30 : 0}
+        textAnchor={showAllXTicks && chartData.length > 8 ? 'end' : 'middle'}
+        height={showAllXTicks && chartData.length > 8 ? 64 : 30}
+        tickFormatter={(v) => truncateTick(v, 14)}
+        label={
+          xAxisLabel
+            ? { value: xAxisLabel, position: 'insideBottom', offset: -4, fontSize: 11 }
+            : undefined
+        }
       />
-    ))
+      <YAxis
+        tick={{ fontSize: 11 }}
+        domain={yMax != null ? [0, yMax] : undefined}
+        tickFormatter={labelFmt}
+        width={yAxisLabel || yLabel ? 64 : 56}
+        label={
+          yAxisLabel || yLabel
+            ? {
+                value: yAxisLabel || yLabel,
+                angle: -90,
+                position: 'outsideLeft',
+                style: { textAnchor: 'middle', fontSize: 11 },
+              }
+            : undefined
+        }
+      />
+      <Tooltip
+        formatter={(v, name) => [valueFormatter(v), name]}
+        labelFormatter={(label) => String(label)}
+      />
+    </>
+  )
 
   let chart
   if (chartType === 'Line') {
     chart = (
       <LineChart {...common}>
-        <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
-        <XAxis dataKey="bucket" tick={{ fontSize: 11 }} interval="preserveStartEnd" />
-        <YAxis tick={{ fontSize: 11 }} domain={yMax != null ? [0, yMax] : undefined} />
-        <Tooltip formatter={(v) => valueFormatter(v)} />
-        <Legend />
-        {renderSeries(Line, 'monotone')}
+        {axes}
+        {statuses.map((status) => (
+          <Line
+            key={status}
+            type="monotone"
+            dataKey={status}
+            name={status}
+            stroke={statusColor(status)}
+            strokeWidth={2}
+            dot={{ r: 3 }}
+            activeDot={{ r: 5 }}
+          >
+            {showPointLabels ? <LabelList dataKey={status} content={labelContent} /> : null}
+          </Line>
+        ))}
       </LineChart>
     )
   } else if (chartType === 'Area') {
     chart = (
       <AreaChart {...common}>
-        <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
-        <XAxis dataKey="bucket" tick={{ fontSize: 11 }} interval="preserveStartEnd" />
-        <YAxis tick={{ fontSize: 11 }} domain={yMax != null ? [0, yMax] : undefined} />
-        <Tooltip formatter={(v) => valueFormatter(v)} />
-        <Legend />
-        {renderSeries(Area, 'monotone')}
+        {axes}
+        {statuses.map((status) => (
+          <Area
+            key={status}
+            type="monotone"
+            dataKey={status}
+            name={status}
+            stackId={stacked ? 'a' : undefined}
+            fill={statusColor(status)}
+            stroke={statusColor(status)}
+          >
+            {showPointLabels ? <LabelList dataKey={status} content={labelContent} /> : null}
+          </Area>
+        ))}
       </AreaChart>
     )
   } else {
     chart = (
       <BarChart {...common}>
-        <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
-        <XAxis dataKey="bucket" tick={{ fontSize: 11 }} interval="preserveStartEnd" />
-        <YAxis tick={{ fontSize: 11 }} domain={yMax != null ? [0, yMax] : undefined} />
-        <Tooltip formatter={(v) => valueFormatter(v)} />
-        <Legend />
-        {statuses.map((status) => (
-          <Bar
-            key={status}
-            dataKey={status}
-            name={status}
-            stackId={stacked ? 'a' : undefined}
-            fill={STATUS_COLORS[status] || undefined}
-          />
-        ))}
+        {axes}
+        {statuses.map((status, idx) => {
+          const isLast = idx === statuses.length - 1
+          return (
+            <Bar
+              key={status}
+              dataKey={status}
+              name={status}
+              stackId={stacked ? 'a' : undefined}
+              fill={statusColor(status)}
+              radius={stacked ? [0, 0, 0, 0] : [3, 3, 0, 0]}
+            >
+              {showPointLabels ? <LabelList dataKey={status} content={labelContent} /> : null}
+              {showTotalLabels && isLast && (stacked || statuses.length > 1) ? (
+                <LabelList
+                  dataKey="__total"
+                  content={(props) => labelContent({ ...props, offset: stacked ? 10 : 14 })}
+                />
+              ) : null}
+            </Bar>
+          )
+        })}
       </BarChart>
     )
   }
 
+  const legendItems = statuses.map((status) => ({
+    label: status,
+    color: statusColor(status),
+  }))
+
   return (
-    <div className="space-y-2">
-      {title && <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-200">{title}</h4>}
-      {yLabel && <p className="text-xs text-slate-400">{yLabel}</p>}
-      <div className="h-[420px] w-full">
+    <ChartFrame title={title} legendItems={legendItems} exportChapter={exportChapter}>
+      <div className="h-[440px] w-full text-slate-600 dark:text-slate-300">
         <ResponsiveContainer width="100%" height="100%">
           {chart}
         </ResponsiveContainer>
       </div>
-    </div>
+    </ChartFrame>
   )
 }

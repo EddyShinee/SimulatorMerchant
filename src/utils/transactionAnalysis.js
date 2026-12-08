@@ -1,3 +1,5 @@
+import { statusColor } from '../config/analysisConfig.js'
+
 function cellText(cell) {
   const label = cell.querySelector('label')
   return (label ? label.textContent : cell.textContent).trim()
@@ -93,14 +95,67 @@ export function parseHtmlTable(html) {
   return { error: null, rows, headers: headers.slice(0, colCount) }
 }
 
-/** Parse DD/MM/YYYY HH:MM:SS */
+/**
+ * Parse portal datetime strings:
+ * - DD/MM/YYYY HH:MM:SS (HTML .xls)
+ * - YYYY/MM/DD HH:MM:SS (CSV export)
+ * Optional seconds; also accepts `-` separators.
+ */
 export function parseDateTime(dateStr) {
   if (!dateStr || typeof dateStr !== 'string') return null
-  const m = dateStr.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2}):(\d{2})$/)
-  if (!m) return null
-  const [, dd, mm, yyyy, hh, min, ss] = m
-  const d = new Date(Number(yyyy), Number(mm) - 1, Number(dd), Number(hh), Number(min), Number(ss))
-  return Number.isNaN(d.getTime()) ? null : d
+  const s = dateStr.trim()
+  if (!s || s === '-') return null
+
+  let m = s.match(/^(\d{2})[\/\-](\d{2})[\/\-](\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?$/)
+  if (m) {
+    const [, dd, mm, yyyy, hh, min, ss = '0'] = m
+    const d = new Date(
+      Number(yyyy),
+      Number(mm) - 1,
+      Number(dd),
+      Number(hh),
+      Number(min),
+      Number(ss)
+    )
+    return Number.isNaN(d.getTime()) ? null : d
+  }
+
+  m = s.match(/^(\d{4})[\/\-](\d{2})[\/\-](\d{2})\s+(\d{2}):(\d{2})(?::(\d{2}))?$/)
+  if (m) {
+    const [, yyyy, mm, dd, hh, min, ss = '0'] = m
+    const d = new Date(
+      Number(yyyy),
+      Number(mm) - 1,
+      Number(dd),
+      Number(hh),
+      Number(min),
+      Number(ss)
+    )
+    return Number.isNaN(d.getTime()) ? null : d
+  }
+
+  return null
+}
+
+/** True when status counts as a successful payment. */
+export function isSuccessStatus(status) {
+  return status === 'Approved' || status === 'Settled'
+}
+
+/** True when status counts as a decline in SR denominator. */
+export function isDeclineStatus(status) {
+  if (!status) return false
+  if (status === 'Rejected') return true
+  return /rejected/i.test(status) && !/^refund\b/i.test(status)
+}
+
+export function isExpiredStatus(status) {
+  return status === 'Payment Expired'
+}
+
+export function isRefundStatus(status) {
+  if (!status) return false
+  return /^refund\b/i.test(status) || status === 'Refund Calculated (RC)'
 }
 
 export function findColumn(columns, ...patterns) {
@@ -168,9 +223,24 @@ export function enrichTransactionRows(rows, columns) {
   }
 }
 
+function startOfIsoWeek(d) {
+  const day = d.getDay() || 7
+  const copy = new Date(d.getFullYear(), d.getMonth(), d.getDate())
+  copy.setDate(copy.getDate() - day + 1)
+  return copy
+}
+
 export function addTimeBucket(rows, filterType) {
   const groupCol =
-    filterType === 'Day' ? 'dayBucket' : filterType === 'Hour' ? 'hourBucket' : 'minuteBucket'
+    filterType === 'Week'
+      ? 'weekBucket'
+      : filterType === 'Month'
+        ? 'monthBucket'
+        : filterType === 'Hour'
+          ? 'hourBucket'
+          : filterType === 'Minute'
+            ? 'minuteBucket'
+            : 'dayBucket'
   const xLabel = filterType
 
   const bucketed = rows.map((row) => {
@@ -181,12 +251,17 @@ export function addTimeBucket(rows, filterType) {
     const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 
     let bucket
-    if (filterType === 'Day') {
-      bucket = date
+    if (filterType === 'Week') {
+      const weekStart = startOfIsoWeek(d)
+      bucket = `${weekStart.getFullYear()}-${pad(weekStart.getMonth() + 1)}-${pad(weekStart.getDate())}`
+    } else if (filterType === 'Month') {
+      bucket = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`
     } else if (filterType === 'Hour') {
       bucket = `${date} ${pad(d.getHours())}:00`
-    } else {
+    } else if (filterType === 'Minute') {
       bucket = `${date} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+    } else {
+      bucket = date
     }
     return { ...row, [groupCol]: bucket }
   })
@@ -266,34 +341,54 @@ function statusTotals(rows) {
   }
   const approved = counts.Approved || 0
   const settled = counts.Settled || 0
-  const rejected = counts.Rejected || 0
-  const expired = counts['Payment Expired'] || 0
-  const pending = counts.Pending || 0
+  let rejected = 0
+  let expired = 0
+  let refund = 0
+  let pending = counts.Pending || 0
+  for (const [status, n] of Object.entries(counts)) {
+    if (isDeclineStatus(status)) rejected += n
+    if (isExpiredStatus(status)) expired += n
+    if (isRefundStatus(status)) refund += n
+  }
   const srDenom = approved + settled + rejected + expired
-  return { counts, approved, settled, rejected, expired, pending, srDenom }
+  return { counts, approved, settled, rejected, expired, pending, refund, srDenom }
 }
 
 export function computeConversionMetrics(rows) {
-  const { counts, approved, settled, rejected, expired, pending, srDenom } = statusTotals(rows)
+  const { counts, approved, settled, rejected, expired, pending, refund, srDenom } =
+    statusTotals(rows)
   const srCount = approved + settled
-  const funnel = [
-    { step: 'Total', count: rows.length, fill: '#64748b' },
-    { step: 'Approved', count: approved, fill: '#22c55e' },
-    { step: 'Settled', count: settled, fill: '#3b82f6' },
-    { step: 'Rejected', count: rejected, fill: '#ef4444' },
-    { step: 'Payment Expired', count: expired, fill: '#f97316' },
-    { step: 'Pending', count: pending, fill: '#eab308' },
-  ]
+  const funnelSteps = Object.entries(counts)
+    .sort((a, b) => b[1] - a[1])
+    .map(([step, count]) => ({
+      step,
+      count,
+      fill: statusColor(step),
+    }))
+  const funnel = [{ step: 'Total', count: rows.length, fill: statusColor('Total') }, ...funnelSteps]
 
   const successAmount = rows
-    .filter((r) => (r.status === 'Approved' || r.status === 'Settled') && r.transactionAmount != null)
+    .filter((r) => isSuccessStatus(r.status) && r.transactionAmount != null)
     .reduce((s, r) => s + r.transactionAmount, 0)
   const lostAmount = rows
     .filter(
       (r) =>
-        (r.status === 'Rejected' || r.status === 'Payment Expired') && r.transactionAmount != null
+        (isDeclineStatus(r.status) || isExpiredStatus(r.status)) && r.transactionAmount != null
     )
     .reduce((s, r) => s + r.transactionAmount, 0)
+  const refundAmount = rows
+    .filter((r) => isRefundStatus(r.status) && r.transactionAmount != null)
+    .reduce((s, r) => s + r.transactionAmount, 0)
+
+  const successRows = rows.filter((r) => isSuccessStatus(r.status))
+  const feeAmount = successRows.reduce((s, r) => s + (r.feeAmount || 0) + (r.vatAmount || 0), 0)
+  const netAmount = successRows.reduce(
+    (s, r) => s + (r.netAmount != null ? r.netAmount : r.transactionAmount || 0),
+    0
+  )
+  const mdrAmount = successRows.reduce((s, r) => s + (r.mdrAmount ?? r.feeAmount ?? 0), 0)
+  const vatAmount = successRows.reduce((s, r) => s + (r.vatAmount || 0), 0)
+  const transFeesAmount = successRows.reduce((s, r) => s + (r.transFeesAmount || 0), 0)
 
   return {
     statusCounts: counts,
@@ -302,6 +397,7 @@ export function computeConversionMetrics(rows) {
     rejected,
     expired,
     pending,
+    refund,
     srCount,
     srRate: srDenom > 0 ? roundPct(srCount / srDenom) : 0,
     declineRate: srDenom > 0 ? roundPct(rejected / srDenom) : 0,
@@ -309,6 +405,12 @@ export function computeConversionMetrics(rows) {
     funnel,
     successAmount,
     lostAmount,
+    refundAmount,
+    feeAmount,
+    netAmount,
+    mdrAmount,
+    vatAmount,
+    transFeesAmount,
   }
 }
 
@@ -331,6 +433,80 @@ export function successRateByChannel(rows) {
     .sort((a, b) => b.total - a.total)
 }
 
+export function successRateByPaymentGroup(rows) {
+  const groups = [...new Set(rows.map((r) => r.paymentGroup).filter(Boolean))].sort()
+  return groups
+    .map((group) => {
+      const slice = rows.filter((r) => r.paymentGroup === group)
+      const { approved, settled, rejected, expired, srDenom } = statusTotals(slice)
+      const srCount = approved + settled
+      const amount = slice
+        .filter((r) => isSuccessStatus(r.status) && r.transactionAmount != null)
+        .reduce((s, r) => s + r.transactionAmount, 0)
+      return {
+        group,
+        total: slice.length,
+        srCount,
+        srRate: srDenom > 0 ? roundPct(srCount / srDenom) : 0,
+        declineRate: srDenom > 0 ? roundPct(rejected / srDenom) : 0,
+        expiredRate: srDenom > 0 ? roundPct(expired / srDenom) : 0,
+        amount,
+      }
+    })
+    .sort((a, b) => b.total - a.total)
+}
+
+export function countByResponseDescription(rows) {
+  const map = new Map()
+  for (const row of rows) {
+    const desc = row.responseDescription
+    if (!desc) continue
+    map.set(desc, (map.get(desc) || 0) + 1)
+  }
+  return [...map.entries()]
+    .map(([description, count]) => ({ description, count }))
+    .sort((a, b) => b.count - a.count)
+}
+
+export function countByCardType(rows) {
+  const map = new Map()
+  for (const row of rows) {
+    const type = row.cardType
+    if (!type) continue
+    map.set(type, (map.get(type) || 0) + 1)
+  }
+  return [...map.entries()]
+    .map(([cardType, count]) => ({ cardType, count }))
+    .sort((a, b) => b.count - a.count)
+}
+
+export function countByCountry(rows, limit = 15) {
+  const map = new Map()
+  for (const row of rows) {
+    const country = row.country
+    if (!country) continue
+    map.set(country, (map.get(country) || 0) + 1)
+  }
+  return [...map.entries()]
+    .map(([country, count]) => ({ country, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, limit)
+}
+
+export function computeFeeBreakdown(rows) {
+  const success = rows.filter((r) => isSuccessStatus(r.status))
+  return {
+    mdr: success.reduce((s, r) => s + (r.mdrAmount ?? r.feeAmount ?? 0), 0),
+    transFees: success.reduce((s, r) => s + (r.transFeesAmount || 0), 0),
+    vat: success.reduce((s, r) => s + (r.vatAmount || 0), 0),
+    net: success.reduce(
+      (s, r) => s + (r.netAmount != null ? r.netAmount : r.transactionAmount || 0),
+      0
+    ),
+    count: success.length,
+  }
+}
+
 export function countByChannelAndStatus(rows) {
   return countByGroupAndStatus(rows, 'channel')
 }
@@ -341,17 +517,24 @@ export function computeHourlyProfile(rows) {
     label: `${String(i).padStart(2, '0')}:00`,
     count: 0,
     approved: 0,
+    declined: 0,
+    expired: 0,
   }))
   for (const row of rows) {
     if (!row.parsedDateTime) continue
     const h = row.parsedDateTime.getHours()
     hours[h].count++
-    if (row.status === 'Approved' || row.status === 'Settled') hours[h].approved++
+    if (isSuccessStatus(row.status)) hours[h].approved++
+    if (isDeclineStatus(row.status)) hours[h].declined++
+    if (isExpiredStatus(row.status)) hours[h].expired++
   }
-  return hours.map((h) => ({
-    ...h,
-    srRate: h.count > 0 ? roundPct(h.approved / h.count) : 0,
-  }))
+  return hours.map((h) => {
+    const denom = h.approved + h.declined + h.expired
+    return {
+      ...h,
+      srRate: denom > 0 ? roundPct(h.approved / denom) : 0,
+    }
+  })
 }
 
 export function countByResponseCode(rows) {
@@ -367,9 +550,167 @@ export function countByResponseCode(rows) {
 
 export function topRejectedByAmount(rows, limit = 10) {
   return rows
-    .filter((r) => r.status === 'Rejected' && r.transactionAmount != null)
+    .filter((r) => isDeclineStatus(r.status) && r.transactionAmount != null)
     .sort((a, b) => b.transactionAmount - a.transactionAmount)
     .slice(0, limit)
+}
+
+export function getRejectedRows(rows) {
+  return rows.filter((r) => isDeclineStatus(r.status))
+}
+
+function rejectedReasonKey(row) {
+  return row.responseDescription || row.responseCode || 'Unknown'
+}
+
+/**
+ * Insights for Payment Rejected / decline statuses only.
+ * @param {object[]} rows - already filtered dashboard rows
+ * @param {{ timeFilter?: string, topReasons?: number, topPairs?: number, topAmount?: number }} options
+ */
+export function computeRejectedInsights(
+  rows,
+  { timeFilter = 'Day', topReasons = 15, topPairs = 15, topAmount = 15 } = {}
+) {
+  const rejected = getRejectedRows(rows)
+  const totalAll = rows.length
+  const count = rejected.length
+  const rejectRate = totalAll > 0 ? roundPct(count / totalAll) : 0
+  const totalAmount = rejected
+    .filter((r) => r.transactionAmount != null)
+    .reduce((s, r) => s + r.transactionAmount, 0)
+
+  const reasonMap = new Map()
+  for (const row of rejected) {
+    const reason = rejectedReasonKey(row)
+    const code = row.responseCode || ''
+    const prev = reasonMap.get(reason) || { reason, code, count: 0, amount: 0 }
+    prev.count += 1
+    if (row.responseCode && !prev.code) prev.code = row.responseCode
+    if (row.transactionAmount != null) prev.amount += row.transactionAmount
+    // Prefer keeping the most common code for this reason
+    if (row.responseCode) {
+      prev._codes = prev._codes || new Map()
+      prev._codes.set(row.responseCode, (prev._codes.get(row.responseCode) || 0) + 1)
+    }
+    reasonMap.set(reason, prev)
+  }
+
+  const byReason = [...reasonMap.values()]
+    .map((r) => {
+      let code = r.code
+      if (r._codes?.size) {
+        code = [...r._codes.entries()].sort((a, b) => b[1] - a[1])[0][0]
+      }
+      const { _codes, ...rest } = r
+      return {
+        ...rest,
+        code,
+        share: count > 0 ? roundPct(r.count / count) : 0,
+        description: r.reason,
+      }
+    })
+    .sort((a, b) => b.count - a.count)
+
+  const topReason = byReason[0]?.reason || null
+
+  const codeMap = new Map()
+  for (const row of rejected) {
+    const code = row.responseCode || '—'
+    const prev = codeMap.get(code) || { code, count: 0, amount: 0, description: row.responseDescription || '' }
+    prev.count += 1
+    if (row.transactionAmount != null) prev.amount += row.transactionAmount
+    if (row.responseDescription && !prev.description) prev.description = row.responseDescription
+    codeMap.set(code, prev)
+  }
+  const byCode = [...codeMap.values()].sort((a, b) => b.count - a.count)
+
+  const pairMap = new Map()
+  for (const row of rejected) {
+    const channel = row.channel || '—'
+    const reason = rejectedReasonKey(row)
+    const key = `${channel}\0${reason}`
+    const prev = pairMap.get(key) || { channel, reason, count: 0, amount: 0 }
+    prev.count += 1
+    if (row.transactionAmount != null) prev.amount += row.transactionAmount
+    pairMap.set(key, prev)
+  }
+  const byChannelReason = [...pairMap.values()].sort((a, b) => b.count - a.count)
+
+  const groupPairMap = new Map()
+  for (const row of rejected) {
+    const group = row.paymentGroup || '—'
+    const reason = rejectedReasonKey(row)
+    const key = `${group}\0${reason}`
+    const prev = groupPairMap.get(key) || { group, reason, count: 0, amount: 0 }
+    prev.count += 1
+    if (row.transactionAmount != null) prev.amount += row.transactionAmount
+    groupPairMap.set(key, prev)
+  }
+  const byGroupReason = [...groupPairMap.values()].sort((a, b) => b.count - a.count)
+
+  // For StatusTimeChart: bucket = channel, status = reason (top reasons only for readability)
+  const topReasonNames = new Set(byReason.slice(0, 5).map((r) => r.reason))
+  const channelReasonSeries = byChannelReason
+    .filter((p) => topReasonNames.has(p.reason))
+    .map((p) => ({ bucket: p.channel, status: p.reason, count: p.count }))
+
+  const { rows: bucketed, groupCol } = addTimeBucket(rejected, timeFilter)
+  const topReasonForTime = new Set(byReason.slice(0, 8).map((r) => r.reason))
+  const reasonOverTime = []
+  for (const row of bucketed) {
+    if (!row[groupCol]) continue
+    const reason = rejectedReasonKey(row)
+    if (!topReasonForTime.has(reason)) continue
+    reasonOverTime.push({
+      bucket: row[groupCol],
+      status: reason,
+      count: 1,
+    })
+  }
+  // Aggregate duplicates
+  const timeAgg = new Map()
+  for (const item of reasonOverTime) {
+    const key = `${item.bucket}|${item.status}`
+    timeAgg.set(key, (timeAgg.get(key) || 0) + item.count)
+  }
+  const reasonOverTimeSeries = [...timeAgg.entries()].map(([key, c]) => {
+    const idx = key.lastIndexOf('|')
+    return { bucket: key.slice(0, idx), status: key.slice(idx + 1), count: c }
+  })
+
+  const topByAmount = rejected
+    .filter((r) => r.transactionAmount != null)
+    .sort((a, b) => b.transactionAmount - a.transactionAmount)
+    .slice(0, topAmount)
+    .map((r) => ({
+      invoiceNo: r.invoiceNo,
+      channel: r.channel,
+      status: r.status,
+      transactionAmount: r.transactionAmount,
+      responseCode: r.responseCode,
+      responseDescription: r.responseDescription,
+      parsedDateTime: r.parsedDateTime,
+      paymentGroup: r.paymentGroup,
+    }))
+
+  const uniqueCodes = new Set(rejected.map((r) => r.responseCode).filter(Boolean)).size
+
+  return {
+    count,
+    rejectRate,
+    totalAmount,
+    topReason,
+    uniqueCodes,
+    byReason: byReason.slice(0, topReasons),
+    byReasonAll: byReason,
+    byCode: byCode.slice(0, topReasons),
+    byChannelReason: byChannelReason.slice(0, topPairs),
+    byGroupReason: byGroupReason.slice(0, topPairs),
+    channelReasonSeries,
+    reasonOverTimeSeries,
+    topByAmount,
+  }
 }
 
 export function percentile(sorted, p) {
@@ -419,21 +760,17 @@ export function downloadTransactionCsv(rows, filename = 'transactions.csv') {
 
 export function computeSuccessRate(rows, groupCol) {
   const buckets = [...new Set(rows.map((r) => r[groupCol]).filter(Boolean))].sort()
-  const statusCounts = countByGroupAndStatus(rows, groupCol)
 
   return buckets.map((bucket) => {
-    const slice = statusCounts.filter((c) => c.bucket === bucket)
-    const get = (s) => slice.find((x) => x.status === s)?.count || 0
-    const approved = get('Approved')
-    const settled = get('Settled')
-    const rejected = get('Rejected')
-    const expired = get('Payment Expired')
+    const slice = rows.filter((r) => r[groupCol] === bucket)
+    const { approved, settled, rejected, expired, srDenom } = statusTotals(slice)
     const srCount = approved + settled
-    const denom = approved + settled + rejected + expired
     return {
       bucket,
       srCount,
-      srRate: denom > 0 ? Math.round((srCount / denom) * 10000) / 100 : 0,
+      srRate: srDenom > 0 ? Math.round((srCount / srDenom) * 10000) / 100 : 0,
+      rejected,
+      expired,
     }
   })
 }
@@ -446,11 +783,13 @@ export function computeProfileStats(rows) {
   const statusCounts = {}
   for (const s of statuses) statusCounts[s] = (statusCounts[s] || 0) + 1
 
+  const { approved, settled, rejected } = statusTotals(rows)
+
   return {
     total: rows.length,
     totalAmount: amounts.reduce((a, b) => a + b, 0),
-    approved: statusCounts.Approved || 0,
-    rejected: statusCounts.Rejected || 0,
+    approved: approved + settled,
+    rejected,
     statusCounts,
     dateMin: dates.length ? new Date(Math.min(...dates.map((d) => d.getTime()))) : null,
     dateMax: dates.length ? new Date(Math.max(...dates.map((d) => d.getTime()))) : null,

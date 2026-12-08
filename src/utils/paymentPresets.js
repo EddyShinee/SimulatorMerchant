@@ -7,8 +7,6 @@ const DEFAULTS = {
   invoiceNo: '',
   paymentToken: '',
   posTimeoutSec: 300,
-  analysisSessionId: '',
-  analysisFullCookie: '',
   flowTimeline: [],
   categoryCode: '',
   groupCode: '',
