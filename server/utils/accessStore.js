@@ -18,6 +18,37 @@ import {
 const memoryProfiles = new Map()
 const memoryFeatures = normalizeFeatureMap(DEFAULT_FEATURE_MAP)
 
+const CACHE_MS = 20_000
+const profileCache = new Map()
+let featureCache = null
+let featureCacheAt = 0
+
+function rememberProfile(profile) {
+  if (!profile?.id) return profile
+  profileCache.set(String(profile.id), { at: Date.now(), profile })
+  return profile
+}
+
+function readCachedProfile(id) {
+  const hit = profileCache.get(String(id || ''))
+  if (!hit) return null
+  if (Date.now() - hit.at > CACHE_MS) {
+    profileCache.delete(String(id || ''))
+    return null
+  }
+  return hit.profile
+}
+
+function dropProfile(id) {
+  if (id) profileCache.delete(String(id))
+  else profileCache.clear()
+}
+
+function dropFeatures() {
+  featureCache = null
+  featureCacheAt = 0
+}
+
 function nowIso() {
   return new Date().toISOString()
 }
@@ -90,12 +121,15 @@ export async function ensureAppProfile({ id, email }) {
   const mail = String(email || '').trim().toLowerCase()
   if (!uid) return { id: uid, email: mail, role: ROLES.member }
 
-  const bootstrapAdmin = adminEmails().includes(mail) || (await countActiveAdmins()) === 0
-  const desiredRole = bootstrapAdmin ? ROLES.admin : ROLES.member
+  const cached = readCachedProfile(uid)
+  if (cached && (!mail || cached.email === mail) && !(adminEmails().includes(mail) && cached.role !== ROLES.admin)) {
+    return cached
+  }
 
   if (!isMerchantStoreConfigured() || !getSupabaseAdmin()) {
     const existing = memoryProfiles.get(uid)
-    const role = existing?.role || desiredRole
+    const bootstrapAdmin = adminEmails().includes(mail) || (await countActiveAdmins()) === 0
+    const role = existing?.role || (bootstrapAdmin ? ROLES.admin : ROLES.member)
     const profile = mapProfile({
       id: uid,
       email: mail || existing?.email || '',
@@ -106,7 +140,7 @@ export async function ensureAppProfile({ id, email }) {
       lastLoginAt: existing?.lastLoginAt || null,
     })
     memoryProfiles.set(uid, profile)
-    return profile
+    return rememberProfile(profile)
   }
 
   const admin = getSupabaseAdmin()
@@ -126,11 +160,13 @@ export async function ensureAppProfile({ id, email }) {
         .eq('id', uid)
         .select(PROFILE_COLUMNS)
         .single()
-      return mapProfile(updated || { ...existing, email: mail || existing.email, role })
+      return rememberProfile(mapProfile(updated || { ...existing, email: mail || existing.email, role }))
     }
-    return mapProfile(existing)
+    return rememberProfile(mapProfile(existing))
   }
 
+  const bootstrapAdmin = adminEmails().includes(mail) || (await countActiveAdmins()) === 0
+  const desiredRole = bootstrapAdmin ? ROLES.admin : ROLES.member
   const createdAt = nowIso()
   const { data, error } = await admin
     .from('app_profiles')
@@ -157,12 +193,15 @@ export async function ensureAppProfile({ id, email }) {
       last_login_at: null,
     })
   }
-  return mapProfile(data)
+  return rememberProfile(mapProfile(data))
 }
 
 export async function getFeatureMap() {
+  if (featureCache && Date.now() - featureCacheAt < CACHE_MS) return featureCache
   if (!isMerchantStoreConfigured() || !getSupabaseAdmin()) {
-    return normalizeFeatureMap(memoryFeatures)
+    featureCache = normalizeFeatureMap(memoryFeatures)
+    featureCacheAt = Date.now()
+    return featureCache
   }
   const { data, error } = await getSupabaseAdmin()
     .from('app_features')
@@ -171,7 +210,9 @@ export async function getFeatureMap() {
     console.error('[access] list features', briefError(error))
     return normalizeFeatureMap({})
   }
-  return mapFeatureRows(data)
+  featureCache = mapFeatureRows(data)
+  featureCacheAt = Date.now()
+  return featureCache
 }
 
 export async function setFeatureEnabled(key, role, enabled, updatedBy) {
@@ -184,6 +225,7 @@ export async function setFeatureEnabled(key, role, enabled, updatedBy) {
   }
   const on = Boolean(enabled)
 
+  dropFeatures()
   if (!isMerchantStoreConfigured() || !getSupabaseAdmin()) {
     const current = normalizeFeatureEntry(memoryFeatures[k])
     current[r] = on
@@ -213,6 +255,7 @@ export async function setFeatureEnabled(key, role, enabled, updatedBy) {
     console.error('[access] update feature', briefError(error))
     throw new Error('Failed to update feature flag.')
   }
+  dropFeatures()
   return {
     key: data.key,
     admin: data.admin_enabled !== false,
@@ -259,7 +302,7 @@ export async function setUserRole(userId, role, actorId) {
     profile.role = next
     profile.updatedAt = nowIso()
     memoryProfiles.set(uid, profile)
-    return mapProfile(profile)
+    return rememberProfile(mapProfile(profile))
   }
 
   const admin = getSupabaseAdmin()
@@ -295,14 +338,16 @@ export async function setUserRole(userId, role, actorId) {
     console.error('[access] set role', briefError(error), actorId)
     throw new Error('Failed to update role.')
   }
-  return mapProfile(data)
+  return rememberProfile(mapProfile(data))
 }
 
 export async function getAppProfile(userId) {
   const uid = String(userId || '')
   if (!uid) return null
+  const cached = readCachedProfile(uid)
+  if (cached) return cached
   if (!isMerchantStoreConfigured() || !getSupabaseAdmin()) {
-    return memoryProfiles.get(uid) ? mapProfile(memoryProfiles.get(uid)) : null
+    return memoryProfiles.get(uid) ? rememberProfile(mapProfile(memoryProfiles.get(uid))) : null
   }
   const { data, error } = await getSupabaseAdmin()
     .from('app_profiles')
@@ -313,7 +358,7 @@ export async function getAppProfile(userId) {
     console.error('[access] get profile', briefError(error))
     return null
   }
-  return mapProfile(data)
+  return rememberProfile(mapProfile(data))
 }
 
 export async function recordLastLogin(userId) {
@@ -393,7 +438,7 @@ export async function setUserStatus(userId, status, actorId) {
     profile.status = next
     profile.updatedAt = nowIso()
     memoryProfiles.set(uid, profile)
-    return mapProfile(profile)
+    return rememberProfile(mapProfile(profile))
   }
 
   const admin = getSupabaseAdmin()
@@ -429,7 +474,7 @@ export async function setUserStatus(userId, status, actorId) {
     console.error('[access] set status', briefError(error), actor)
     throw new Error('Failed to update status.')
   }
-  return mapProfile(data)
+  return rememberProfile(mapProfile(data))
 }
 
 export async function setUserPassword(userId, password) {

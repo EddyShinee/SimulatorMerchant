@@ -29,7 +29,7 @@ import {
   deletePasskeys,
 } from '../utils/authWebAuthn.js'
 import { requireAuth } from '../middleware/auth.js'
-import { assertFlagOn, ensureAppProfile, assertAccountActive, recordLastLogin, touchProfileUpdated } from '../utils/accessStore.js'
+import { assertFlagOn, ensureAppProfile, recordLastLogin, touchProfileUpdated } from '../utils/accessStore.js'
 
 const router = express.Router()
 
@@ -44,8 +44,12 @@ function signToken(user) {
 async function authUserPayload(user, { login = false } = {}) {
   const profile = await ensureAppProfile({ id: user.id, email: user.email })
   if (login) {
-    await assertAccountActive(profile.id)
-    await recordLastLogin(profile.id)
+    if (profile.status === 'blocked') {
+      const err = new Error('This account is blocked.')
+      err.code = 'ACCOUNT_BLOCKED'
+      throw err
+    }
+    void recordLastLogin(profile.id)
   }
   return { id: profile.id, email: profile.email, role: profile.role }
 }
