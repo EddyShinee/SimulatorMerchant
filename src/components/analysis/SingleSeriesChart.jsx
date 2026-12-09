@@ -15,20 +15,15 @@ import {
 import ChartFrame from './ChartFrame.jsx'
 import {
   ChartYAxisShell,
+  axisTick,
+  axisTitle,
   formatCompactNumber,
   formatPercentLabel,
+  outsideLabelStyle,
+  tooltipBox,
   truncateTick,
+  useChartInk,
 } from './chartLabels.jsx'
-
-/** High-contrast labels that stay visible in dark UI and Word/PNG export. */
-const LABEL_STYLE = {
-  fill: '#f8fafc',
-  fontSize: 11,
-  fontWeight: 700,
-  paintOrder: 'stroke',
-  stroke: '#0f172a',
-  strokeWidth: 3,
-}
 
 function resolveFormatter(valueFormatter, yKey) {
   if (typeof valueFormatter === 'function') {
@@ -57,6 +52,7 @@ export default function SingleSeriesChart({
   seriesName,
   exportChapter = '',
 }) {
+  const ink = useChartInk()
   if (!data?.length) return <p className="text-sm text-slate-400">No chart data</p>
 
   const name = seriesName || yKey || 'Value'
@@ -77,23 +73,19 @@ export default function SingleSeriesChart({
 
   const axes = (
     <>
-      <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
+      <CartesianGrid stroke={ink.grid} strokeDasharray="3 3" />
       <XAxis
         dataKey={xKey}
-        tick={{ fontSize: 10 }}
+        tick={axisTick(ink, 11)}
         interval={showAllXTicks ? 0 : 'preserveStartEnd'}
         angle={showAllXTicks && data.length > 8 ? -30 : 0}
         textAnchor={showAllXTicks && data.length > 8 ? 'end' : 'middle'}
         height={showAllXTicks && data.length > 8 ? 60 : 30}
         tickFormatter={(v) => truncateTick(v, 16)}
-        label={
-          xAxisLabel
-            ? { value: xAxisLabel, position: 'insideBottom', offset: -14, fontSize: 11 }
-            : undefined
-        }
+        label={axisTitle(ink, xAxisLabel)}
       />
       <YAxis
-        tick={{ fontSize: 11 }}
+        tick={axisTick(ink, 11)}
         domain={yMax != null ? [0, yMax] : undefined}
         tickFormatter={labelFmt}
         width={isPercent ? 58 : 48}
@@ -101,6 +93,7 @@ export default function SingleSeriesChart({
       <Tooltip
         formatter={(v) => [isPercent ? formatPercentLabel(v) : valueFormatter(v), name]}
         labelFormatter={(label) => String(label)}
+        contentStyle={tooltipBox(ink)}
       />
     </>
   )
@@ -110,7 +103,7 @@ export default function SingleSeriesChart({
       dataKey={yKey}
       position="top"
       offset={8}
-      style={LABEL_STYLE}
+      style={outsideLabelStyle(ink, 11)}
       formatter={(v) => labelFmt(v)}
     />
   )
@@ -170,7 +163,7 @@ export default function SingleSeriesChart({
 
   return (
     <ChartFrame title={title} legendItems={[{ label: name, color }]} exportChapter={exportChapter}>
-      <div className="h-[400px] w-full text-slate-200">
+      <div className="h-[400px] w-full">
         <ChartYAxisShell label={hasYTitle ? yAxisLabel : ''}>
           <ResponsiveContainer width="100%" height="100%">
             {chart}

@@ -11,21 +11,21 @@ import {
 } from 'recharts'
 import { statusColor } from '../../config/analysisConfig.js'
 import ChartFrame from './ChartFrame.jsx'
-import { formatCompactNumber, formatPercentLabel, truncateTick } from './chartLabels.jsx'
-
-const AXIS_TICK = { fontSize: 11, fill: '#94a3b8' }
-const LABEL_STYLE = {
-  fill: '#f8fafc',
-  fontSize: 11,
-  fontWeight: 700,
-  paintOrder: 'stroke',
-  stroke: '#0f172a',
-  strokeWidth: 3,
-}
+import {
+  axisTick,
+  axisTitle,
+  formatCompactNumber,
+  formatPercentLabel,
+  outsideLabelStyle,
+  tooltipBox,
+  truncateTick,
+  useChartInk,
+} from './chartLabels.jsx'
 
 function AmountBars({ rows, chartH }) {
+  const ink = useChartInk()
   return (
-    <div className="w-full text-slate-200" style={{ height: chartH }}>
+    <div className="w-full" style={{ height: chartH }}>
       <ResponsiveContainer width="100%" height="100%">
         <BarChart
           data={rows}
@@ -33,24 +33,13 @@ function AmountBars({ rows, chartH }) {
           margin={{ top: 8, right: 140, left: 4, bottom: 44 }}
           barCategoryGap="16%"
         >
-          <CartesianGrid strokeDasharray="3 3" opacity={0.25} horizontal={false} />
-          <XAxis
-            type="number"
-            tick={AXIS_TICK}
-            tickFormatter={formatCompactNumber}
-            label={{
-              value: 'Amount (VND)',
-              position: 'insideBottom',
-              offset: -14,
-              fontSize: 11,
-              fill: '#94a3b8',
-            }}
-          />
+          <CartesianGrid stroke={ink.grid} strokeDasharray="3 3" horizontal={false} />
+          <XAxis type="number" tick={axisTick(ink)} tickFormatter={formatCompactNumber} label={axisTitle(ink, 'Amount (VND)')} />
           <YAxis
             type="category"
             dataKey="status"
             width={168}
-            tick={{ fontSize: 11, fill: '#e2e8f0' }}
+            tick={axisTick(ink)}
             tickFormatter={(v) => truncateTick(v, 22)}
             interval={0}
           />
@@ -60,12 +49,7 @@ function AmountBars({ rows, chartH }) {
               return [`${Number(v).toLocaleString()} VND (${pct}%)`, 'Amount']
             }}
             labelFormatter={(label) => String(label)}
-            contentStyle={{
-              background: '#0f172a',
-              border: '1px solid #334155',
-              borderRadius: 8,
-              color: '#e2e8f0',
-            }}
+            contentStyle={tooltipBox(ink)}
           />
           <Bar
             dataKey="totalAmount"
@@ -77,7 +61,7 @@ function AmountBars({ rows, chartH }) {
             {rows.map((entry) => (
               <Cell key={entry.status} fill={entry.fill} />
             ))}
-            <LabelList dataKey="amountLabel" position="right" offset={8} style={LABEL_STYLE} />
+            <LabelList dataKey="amountLabel" position="right" offset={8} style={outsideLabelStyle(ink, 11)} />
           </Bar>
         </BarChart>
       </ResponsiveContainer>
@@ -86,9 +70,10 @@ function AmountBars({ rows, chartH }) {
 }
 
 function PercentBars({ rows, chartH }) {
+  const ink = useChartInk()
   const maxPct = Math.max(10, ...rows.map((r) => r.pct || 0))
   return (
-    <div className="w-full text-slate-200" style={{ height: chartH }}>
+    <div className="w-full" style={{ height: chartH }}>
       <ResponsiveContainer width="100%" height="100%">
         <BarChart
           data={rows}
@@ -96,25 +81,19 @@ function PercentBars({ rows, chartH }) {
           margin={{ top: 8, right: 72, left: 4, bottom: 44 }}
           barCategoryGap="16%"
         >
-          <CartesianGrid strokeDasharray="3 3" opacity={0.25} horizontal={false} />
+          <CartesianGrid stroke={ink.grid} strokeDasharray="3 3" horizontal={false} />
           <XAxis
             type="number"
             domain={[0, Math.min(100, Math.ceil(maxPct / 5) * 5 + 5)]}
-            tick={AXIS_TICK}
+            tick={axisTick(ink)}
             tickFormatter={formatPercentLabel}
-            label={{
-              value: 'Share (%)',
-              position: 'insideBottom',
-              offset: -14,
-              fontSize: 11,
-              fill: '#94a3b8',
-            }}
+            label={axisTitle(ink, 'Share (%)')}
           />
           <YAxis
             type="category"
             dataKey="status"
             width={168}
-            tick={{ fontSize: 11, fill: '#e2e8f0' }}
+            tick={axisTick(ink)}
             tickFormatter={(v) => truncateTick(v, 22)}
             interval={0}
           />
@@ -127,12 +106,7 @@ function PercentBars({ rows, chartH }) {
               ]
             }}
             labelFormatter={(label) => String(label)}
-            contentStyle={{
-              background: '#0f172a',
-              border: '1px solid #334155',
-              borderRadius: 8,
-              color: '#e2e8f0',
-            }}
+            contentStyle={tooltipBox(ink)}
           />
           <Bar
             dataKey="pct"
@@ -144,7 +118,7 @@ function PercentBars({ rows, chartH }) {
             {rows.map((entry) => (
               <Cell key={entry.status} fill={entry.fill} />
             ))}
-            <LabelList dataKey="pctLabel" position="right" offset={8} style={LABEL_STYLE} />
+            <LabelList dataKey="pctLabel" position="right" offset={8} style={outsideLabelStyle(ink, 11)} />
           </Bar>
         </BarChart>
       </ResponsiveContainer>
@@ -180,7 +154,7 @@ export default function AmountPieChart({ data, title, exportChapter = '' }) {
   return (
     <div className="space-y-6">
       <ChartFrame title={title} legendItems={legendItems} exportChapter={exportChapter}>
-        <div className="mb-2 text-center text-xs font-medium text-slate-300">
+        <div className="mb-2 text-center text-xs font-semibold text-slate-700 dark:text-slate-200">
           Total: {Number(total).toLocaleString()} VND
         </div>
         <AmountBars rows={rows} chartH={chartH} />

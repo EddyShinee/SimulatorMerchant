@@ -1,17 +1,80 @@
+import { useTheme } from '../../context/ThemeContext.jsx'
+
 /** Shared label helpers for Analysis charts. */
+
+/** Ink that stays readable on the chart background in light and dark mode. */
+export function chartInk(isDark) {
+  return {
+    label: isDark ? '#f8fafc' : '#0f172a',
+    halo: isDark ? '#020617' : '#ffffff',
+    tick: isDark ? '#e2e8f0' : '#1e293b',
+    axis: isDark ? '#cbd5e1' : '#334155',
+    grid: isDark ? '#475569' : '#cbd5e1',
+    tooltipBg: isDark ? '#0f172a' : '#ffffff',
+    tooltipBorder: isDark ? '#334155' : '#e2e8f0',
+    tooltipFg: isDark ? '#f8fafc' : '#0f172a',
+  }
+}
+
+export function useChartInk() {
+  const { theme } = useTheme()
+  return chartInk(theme === 'dark')
+}
+
+export function axisTick(ink, fontSize = 11) {
+  return { fontSize, fill: ink.tick, fontWeight: 600 }
+}
+
+export function axisTitle(ink, value, extra = {}) {
+  if (!value) return undefined
+  return {
+    value,
+    position: 'insideBottom',
+    offset: -14,
+    fontSize: 12,
+    fontWeight: 600,
+    fill: ink.axis,
+    ...extra,
+  }
+}
+
+export function tooltipBox(ink) {
+  return {
+    background: ink.tooltipBg,
+    border: `1px solid ${ink.tooltipBorder}`,
+    borderRadius: 8,
+    color: ink.tooltipFg,
+  }
+}
+
+/** Value sitting on the plot background (above a bar, beside a bar, on a line). */
+export function outsideLabelStyle(ink, fontSize = 11) {
+  return {
+    fill: ink.label,
+    fontSize,
+    fontWeight: 700,
+    paintOrder: 'stroke',
+    stroke: ink.halo,
+    strokeWidth: 3,
+  }
+}
 
 /**
  * Y-axis title in its own left column — never overlaps Recharts tick labels.
  * Wrap chart + title with ChartYAxisShell.
  */
 export function ChartYAxisTitle({ label }) {
+  const ink = useChartInk()
   if (!label) return null
   return (
     <div
       className="pointer-events-none flex w-7 shrink-0 items-center justify-center self-stretch"
       aria-hidden
     >
-      <span className="-rotate-90 whitespace-nowrap text-[11px] font-medium tracking-wide text-slate-400">
+      <span
+        className="-rotate-90 whitespace-nowrap text-[11px] font-semibold tracking-wide"
+        style={{ color: ink.axis }}
+      >
         {label}
       </span>
     </div>
@@ -52,6 +115,8 @@ export function formatPercentLabel(value) {
 /** Bar/line LabelList content — skip zeros to reduce clutter. */
 export function valueLabelContent(formatter = formatCompactNumber, options = {}) {
   const fontSize = options.fontSize ?? 10
+  const ink = options.ink || chartInk(false)
+  const style = outsideLabelStyle(ink, fontSize)
   return ({ x, y, width, height, value, offset = 0 }) => {
     if (value == null || Number(value) === 0) return null
     if (!Number.isFinite(Number(x)) || !Number.isFinite(Number(y))) return null
@@ -68,15 +133,7 @@ export function valueLabelContent(formatter = formatCompactNumber, options = {})
       const cx = Number(x) + Number(width) / 2
       const cy = Number(y) - 4 - offset
       return (
-        <text
-          x={cx}
-          y={cy}
-          fill="currentColor"
-          className="fill-slate-600 dark:fill-slate-300"
-          textAnchor="middle"
-          fontSize={fontSize}
-          fontWeight={600}
-        >
+        <text x={cx} y={cy} textAnchor="middle" style={style}>
           {text}
         </text>
       )
@@ -84,15 +141,7 @@ export function valueLabelContent(formatter = formatCompactNumber, options = {})
 
     // Line / area dots
     return (
-      <text
-        x={Number(x)}
-        y={Number(y) - 8 - offset}
-        fill="currentColor"
-        className="fill-slate-600 dark:fill-slate-300"
-        textAnchor="middle"
-        fontSize={fontSize}
-        fontWeight={600}
-      >
+      <text x={Number(x)} y={Number(y) - 8 - offset} textAnchor="middle" style={style}>
         {text}
       </text>
     )
@@ -108,6 +157,7 @@ export function horizontalBarLabel({
   value,
   formatter = formatCompactNumber,
   minInsideWidth = 72,
+  ink = chartInk(false),
 }) {
   if (value == null || Number(value) === 0) return null
   const text = formatter(value)
@@ -116,16 +166,15 @@ export function horizontalBarLabel({
   const h = Number(height) || 0
   const cy = Number(y) + h / 2 + 3.5
   const inside = w >= minInsideWidth
+  const style = inside
+    ? { fill: '#ffffff', fontSize: 11, fontWeight: 700, paintOrder: 'stroke', stroke: 'rgba(15,23,42,0.45)', strokeWidth: 3 }
+    : outsideLabelStyle(ink, 11)
   return (
     <text
       x={inside ? Number(x) + w / 2 : Number(x) + w + 8}
       y={cy}
-      fill={inside ? '#ffffff' : 'currentColor'}
-      className={inside ? undefined : 'fill-slate-700 dark:fill-slate-200'}
       textAnchor={inside ? 'middle' : 'start'}
-      fontSize={11}
-      fontWeight={700}
-      style={inside ? { paintOrder: 'stroke', stroke: 'rgba(0,0,0,0.25)', strokeWidth: 2 } : undefined}
+      style={style}
     >
       {text}
     </text>
@@ -167,6 +216,8 @@ export function stackedSegmentLabelContent(formatter = formatCompactNumber, opti
 /** Total label sitting above a stacked / grouped bar. */
 export function stackTotalLabelContent(formatter = formatCompactNumber, options = {}) {
   const fontSize = options.fontSize ?? 10
+  const ink = options.ink || chartInk(false)
+  const style = outsideLabelStyle(ink, fontSize)
   return ({ x, y, width, value }) => {
     if (value == null || Number(value) === 0) return null
     if (!Number.isFinite(Number(x)) || !Number.isFinite(Number(y))) return null
@@ -174,15 +225,7 @@ export function stackTotalLabelContent(formatter = formatCompactNumber, options 
     if (!text) return null
     const w = Number(width) || 0
     return (
-      <text
-        x={Number(x) + w / 2}
-        y={Number(y) - 6}
-        fill="currentColor"
-        className="fill-slate-700 dark:fill-slate-200"
-        textAnchor="middle"
-        fontSize={fontSize}
-        fontWeight={700}
-      >
+      <text x={Number(x) + w / 2} y={Number(y) - 6} textAnchor="middle" style={style}>
         {text}
       </text>
     )

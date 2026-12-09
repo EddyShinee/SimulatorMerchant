@@ -11,9 +11,10 @@ import {
 } from 'recharts'
 import { statusColor } from '../../config/analysisConfig.js'
 import ChartFrame from './ChartFrame.jsx'
-import { formatCompactNumber, formatPercentLabel, truncateTick } from './chartLabels.jsx'
+import { axisTick, axisTitle, formatCompactNumber, formatPercentLabel, outsideLabelStyle, tooltipBox, truncateTick, useChartInk } from './chartLabels.jsx'
 
-function funnelBarLabel(props) {
+function funnelBarLabel(ink) {
+  return (props) => {
   const x = Number(props.x ?? props.viewBox?.x)
   const y = Number(props.y ?? props.viewBox?.y)
   const width = Number(props.width ?? props.viewBox?.width)
@@ -35,27 +36,20 @@ function funnelBarLabel(props) {
   const cx = inside ? x + w / 2 : x + w + 8
   const cy = y + h / 2 + 3.5
 
+  const style = inside
+    ? { fill: '#ffffff', fontSize: 11, fontWeight: 700, paintOrder: 'stroke', stroke: 'rgba(15,23,42,0.45)', strokeWidth: 3 }
+    : outsideLabelStyle(ink, 11)
+
   return (
-    <text
-      x={cx}
-      y={cy}
-      fill={inside ? '#ffffff' : 'currentColor'}
-      className={inside ? undefined : 'fill-slate-700 dark:fill-slate-200'}
-      textAnchor={inside ? 'middle' : 'start'}
-      fontSize={11}
-      fontWeight={700}
-      style={
-        inside
-          ? { paintOrder: 'stroke', stroke: 'rgba(0,0,0,0.3)', strokeWidth: 2.5 }
-          : undefined
-      }
-    >
+    <text x={cx} y={cy} textAnchor={inside ? 'middle' : 'start'} style={style}>
       {text}
     </text>
   )
+  }
 }
 
 export default function FunnelChart({ data, title, exportChapter = '' }) {
+  const ink = useChartInk()
   if (!data?.length) return <p className="text-sm text-slate-400">No funnel data</p>
 
   const total = data.find((d) => d.step === 'Total')?.count || data[0]?.count || 0
@@ -79,7 +73,7 @@ export default function FunnelChart({ data, title, exportChapter = '' }) {
 
   return (
     <ChartFrame title={title} legendItems={legendItems} exportChapter={exportChapter}>
-      <div className="w-full text-slate-600 dark:text-slate-300" style={{ height: chartH }}>
+      <div className="w-full" style={{ height: chartH }}>
         <ResponsiveContainer width="100%" height="100%">
           <BarChart
             data={labeled}
@@ -87,19 +81,19 @@ export default function FunnelChart({ data, title, exportChapter = '' }) {
             margin={{ top: 8, right: 120, left: 4, bottom: 44 }}
             barCategoryGap="18%"
           >
-            <CartesianGrid strokeDasharray="3 3" opacity={0.25} horizontal={false} />
+            <CartesianGrid stroke={ink.grid} strokeDasharray="3 3" horizontal={false} />
             <XAxis
               type="number"
-              tick={{ fontSize: 11 }}
+              tick={axisTick(ink)}
               allowDecimals={false}
               tickFormatter={formatCompactNumber}
-              label={{ value: 'Count', position: 'insideBottom', offset: -14, fontSize: 11 }}
+              label={axisTitle(ink, 'Count')}
             />
             <YAxis
               type="category"
               dataKey="step"
               width={168}
-              tick={{ fontSize: 11 }}
+              tick={axisTick(ink)}
               tickFormatter={(v) => truncateTick(v, 22)}
               interval={0}
             />
@@ -109,6 +103,7 @@ export default function FunnelChart({ data, title, exportChapter = '' }) {
                 return [`${Number(v).toLocaleString()} (${formatPercentLabel(pct)})`, 'Count']
               }}
               labelFormatter={(label) => String(label)}
+              contentStyle={tooltipBox(ink)}
             />
             <Bar
               dataKey="count"
@@ -120,7 +115,7 @@ export default function FunnelChart({ data, title, exportChapter = '' }) {
               {labeled.map((entry) => (
                 <Cell key={entry.step} fill={entry.fill} />
               ))}
-              <LabelList dataKey="labelText" content={funnelBarLabel} />
+              <LabelList dataKey="labelText" content={funnelBarLabel(ink)} />
             </Bar>
           </BarChart>
         </ResponsiveContainer>

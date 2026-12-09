@@ -16,11 +16,15 @@ import { statusColor } from '../../config/analysisConfig.js'
 import ChartFrame from './ChartFrame.jsx'
 import {
   ChartYAxisShell,
+  axisTick,
+  axisTitle,
   formatCompactNumber,
   formatPercentLabel,
   stackedSegmentLabelContent,
   stackTotalLabelContent,
+  tooltipBox,
   truncateTick,
+  useChartInk,
   valueLabelContent,
 } from './chartLabels.jsx'
 
@@ -65,6 +69,7 @@ export default function StatusTimeChart({
   yAxisLabel,
   exportChapter = '',
 }) {
+  const ink = useChartInk()
   const { chartData: pivoted, statuses } = pivotSeries(data, valueKey)
   if (!pivoted.length) {
     return <p className="text-sm text-slate-400">No chart data</p>
@@ -77,7 +82,7 @@ export default function StatusTimeChart({
 
   const labelFmt = defaultLabelFormatter(valueKey, valueFormatter)
   const dense = statuses.length > 4 || chartData.length > 16
-  const labelContent = valueLabelContent(labelFmt, { fontSize: dense ? 9 : 10 })
+  const labelContent = valueLabelContent(labelFmt, { fontSize: dense ? 9 : 10, ink })
   const isRate = valueKey === 'rate' || valueKey === 'srRate'
   // Stacked bars: labels inside segments; totals above stack
   const segmentLabelContent = stacked
@@ -87,7 +92,7 @@ export default function StatusTimeChart({
         fontSize: dense || isRate ? 9 : 10,
       })
     : labelContent
-  const totalLabelContent = stackTotalLabelContent(labelFmt, { fontSize: dense ? 9 : 10 })
+  const totalLabelContent = stackTotalLabelContent(labelFmt, { fontSize: dense ? 9 : 10, ink })
   const showAllXTicks = chartData.length <= 24
   const showPointLabels = true
   const showTotalLabels = chartType === 'Bar' && (stacked || statuses.length > 1)
@@ -106,23 +111,19 @@ export default function StatusTimeChart({
 
   const axes = (
     <>
-      <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
+      <CartesianGrid stroke={ink.grid} strokeDasharray="3 3" />
       <XAxis
         dataKey="bucket"
-        tick={{ fontSize: 10 }}
+        tick={axisTick(ink, 11)}
         interval={showAllXTicks ? 0 : 'preserveStartEnd'}
         angle={showAllXTicks && chartData.length > 8 ? -30 : 0}
         textAnchor={showAllXTicks && chartData.length > 8 ? 'end' : 'middle'}
         height={showAllXTicks && chartData.length > 8 ? 64 : 30}
         tickFormatter={(v) => truncateTick(v, 14)}
-        label={
-          xAxisLabel
-            ? { value: xAxisLabel, position: 'insideBottom', offset: -14, fontSize: 11 }
-            : undefined
-        }
+        label={axisTitle(ink, xAxisLabel)}
       />
       <YAxis
-        tick={{ fontSize: 11 }}
+        tick={axisTick(ink, 11)}
         domain={yMax != null ? [0, yMax] : undefined}
         tickFormatter={labelFmt}
         width={isRate ? 58 : 48}
@@ -130,6 +131,7 @@ export default function StatusTimeChart({
       <Tooltip
         formatter={(v, name) => [valueFormatter(v), name]}
         labelFormatter={(label) => String(label)}
+        contentStyle={tooltipBox(ink)}
       />
     </>
   )
@@ -209,7 +211,7 @@ export default function StatusTimeChart({
 
   return (
     <ChartFrame title={title} legendItems={legendItems} exportChapter={exportChapter}>
-      <div className="h-[440px] w-full text-slate-200">
+      <div className="h-[440px] w-full">
         <ChartYAxisShell label={hasYTitle ? yTitle : ''}>
           <ResponsiveContainer width="100%" height="100%">
             {chart}

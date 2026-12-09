@@ -37,10 +37,17 @@ function cloneSvgWithStyles(svg) {
     const fontSize = style.fontSize
     const fontWeight = style.fontWeight
     const fontFamily = style.fontFamily
+    const paintOrder = style.paintOrder
+    const strokeWidth = style.strokeWidth
     if (fill && fill !== 'none') dst.setAttribute('fill', fill)
     if (stroke && stroke !== 'none') dst.setAttribute('stroke', stroke)
+    if (strokeWidth && strokeWidth !== '0px') dst.setAttribute('stroke-width', strokeWidth)
+    if (paintOrder && paintOrder !== 'normal') dst.setAttribute('paint-order', paintOrder)
     if (src.tagName === 'text' || src.tagName === 'tspan') {
-      if (color) dst.setAttribute('fill', color)
+      // Keep the painted fill. Inherited `color` is often a light gray from a
+      // parent class and would hide labels on the white Word page.
+      const textFill = fill && fill !== 'none' ? fill : color
+      if (textFill) dst.setAttribute('fill', textFill)
       if (fontSize) dst.setAttribute('font-size', fontSize)
       if (fontWeight) dst.setAttribute('font-weight', fontWeight)
       if (fontFamily) dst.setAttribute('font-family', fontFamily)
