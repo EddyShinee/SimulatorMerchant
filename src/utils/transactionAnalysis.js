@@ -552,6 +552,38 @@ export function countByTimeAndCategory(
   })
 }
 
+/**
+ * Count by time bucket × (channel · status) for StatusTimeChart.
+ * Keeps the top channel-status pairs by total volume.
+ */
+export function countByTimeChannelStatus(rows, timeFilter, { topPairs = 12 } = {}) {
+  const { rows: bucketed, groupCol } = addTimeBucket(rows, timeFilter)
+  const pairTotals = new Map()
+  for (const row of bucketed) {
+    if (!row[groupCol] || !row.channel || !row.status) continue
+    const pair = `${row.channel} · ${row.status}`
+    pairTotals.set(pair, (pairTotals.get(pair) || 0) + 1)
+  }
+  const top = [...pairTotals.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, topPairs)
+    .map(([k]) => k)
+  const topSet = new Set(top)
+
+  const map = new Map()
+  for (const row of bucketed) {
+    if (!row[groupCol] || !row.channel || !row.status) continue
+    const pair = `${row.channel} · ${row.status}`
+    if (!topSet.has(pair)) continue
+    const key = `${row[groupCol]}|${pair}`
+    map.set(key, (map.get(key) || 0) + 1)
+  }
+  return [...map.entries()].map(([key, count]) => {
+    const idx = key.indexOf('|')
+    return { bucket: key.slice(0, idx), status: key.slice(idx + 1), count }
+  })
+}
+
 /** Fee components over time for stacked StatusTimeChart (status = fee type). */
 export function feeBreakdownOverTime(rows, timeFilter) {
   const success = rows.filter((r) => isSuccessStatus(r.status))

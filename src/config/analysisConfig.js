@@ -132,6 +132,7 @@ function hashToPalette(key, palette) {
 /**
  * Resolve a consistent color for status, channel, payment group, funnel step, or reason.
  * Same label → same color on every Analysis chart.
+ * Labels like "VNQR · Approved" use the status segment color when known.
  */
 export function statusColor(name) {
   if (name == null || name === '') return '#94a3b8'
@@ -145,6 +146,23 @@ export function statusColor(name) {
   if (CHANNEL_COLORS_LOWER[lower]) return CHANNEL_COLORS_LOWER[lower]
   if (PAYMENT_GROUP_COLORS_LOWER[lower]) return PAYMENT_GROUP_COLORS_LOWER[lower]
   if (ERROR_MESSAGE_COLORS_LOWER[lower]) return ERROR_MESSAGE_COLORS_LOWER[lower]
+
+  const sep = key.lastIndexOf(' · ')
+  if (sep !== -1) {
+    const right = key.slice(sep + 3).trim()
+    const left = key.slice(0, sep).trim()
+    // Prefer channel hue so stacked "Channel · Status" series stay distinct
+    if (CHANNEL_COLORS[left] || CHANNEL_COLORS_LOWER[left.toLowerCase()]) {
+      return statusColor(left)
+    }
+    if (STATUS_COLORS[right] || STATUS_COLORS_LOWER[right.toLowerCase()]) {
+      return statusColor(right)
+    }
+    if (ERROR_MESSAGE_COLORS[right] || ERROR_MESSAGE_COLORS_LOWER[right.toLowerCase()]) {
+      return statusColor(right)
+    }
+  }
+
   return hashToPalette(key, STATUS_FALLBACK_PALETTE)
 }
 

@@ -17,6 +17,7 @@ import {
   countByResponseCode,
   countByResponseDescription,
   countByTimeAndCategory,
+  countByTimeChannelStatus,
   downloadTransactionCsv,
   feeBreakdownOverTime,
   formatDateTime,
@@ -33,6 +34,7 @@ import {
 import StatusTimeChart from './analysis/StatusTimeChart.jsx'
 import SingleSeriesChart from './analysis/SingleSeriesChart.jsx'
 import FunnelChart from './analysis/FunnelChart.jsx'
+import ChannelSrChart from './analysis/ChannelSrChart.jsx'
 import CopyTableButton, { MetricsExportBar, TableToolbar } from './analysis/CopyTableButton.jsx'
 import { formatPercentLabel } from './analysis/chartLabels.jsx'
 import {
@@ -322,6 +324,10 @@ export default function AnalysisDashboard({ rows, meta }) {
 
   const channelOverTime = useMemo(
     () => countByTimeAndCategory(filteredRows, timeChannel, 'channel', { topN: 8, otherLabel: 'Other' }),
+    [filteredRows, timeChannel]
+  )
+  const channelStatusByTime = useMemo(
+    () => countByTimeChannelStatus(filteredRows, timeChannel, { topPairs: 12 }),
     [filteredRows, timeChannel]
   )
   const channelStatusOverTime = useMemo(
@@ -1176,6 +1182,22 @@ export default function AnalysisDashboard({ rows, meta }) {
               title={t('analysis.insights.channelOverTime')}
               xAxisLabel={t('analysis.insights.timeAxis')}
               yAxisLabel={t('analysis.insights.countAxis')}
+              exportChapter="channels"
+            />
+            {channelStatusByTime.length > 0 && (
+              <StatusTimeChart
+                data={channelStatusByTime}
+                chartType={chartChannel}
+                stacked
+                title={t('analysis.insights.channelCountOverTime')}
+                xAxisLabel={t('analysis.insights.timeAxis')}
+                yAxisLabel={t('analysis.insights.countAxis')}
+                exportChapter="channels"
+              />
+            )}
+            <ChannelSrChart
+              data={channelSr}
+              title={t('analysis.insights.channelSr')}
               exportChapter="channels"
             />
             <StatusTimeChart
