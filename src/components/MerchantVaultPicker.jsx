@@ -148,13 +148,19 @@ export default function MerchantVaultPicker({
   }, [loadItems])
 
   const trimmedMid = String(currentMid || '').trim()
-  const midKnown = useMemo(() => {
+  const pageVaultEnv = pageEnvToVaultEnv(currentPageEnv)
+  /** MID already saved for the current page environment (UAT vs Production). */
+  const midKnownForEnv = useMemo(() => {
     if (!trimmedMid || !items.length) return false
-    return items.some((item) => String(item.mid || '').trim() === trimmedMid)
-  }, [items, trimmedMid])
+    return items.some((item) => {
+      const mid = String(item.mid || '').trim()
+      const env = item.environment === 'production' ? 'production' : 'uat'
+      return mid === trimmedMid && env === pageVaultEnv
+    })
+  }, [items, trimmedMid, pageVaultEnv])
 
   const suggestNew =
-    unlocked && configured && trimmedMid.length > 0 && !midKnown && !loading
+    unlocked && configured && trimmedMid.length > 0 && !midKnownForEnv && !loading
 
   useEffect(() => {
     setEnvFilter(pageEnvToVaultEnv(currentPageEnv))
@@ -338,14 +344,29 @@ export default function MerchantVaultPicker({
   const handleSave = async (e) => {
     e.preventDefault()
     setError('')
+    const body = {
+      merchantName: form.merchantName.trim(),
+      mid: form.mid.trim(),
+      secretKey: form.secretKey,
+      environment: form.environment === 'production' ? 'production' : 'uat',
+    }
+    if (!body.merchantName || !body.mid) {
+      setError(t('merchantVault.saveError'))
+      return
+    }
+    // Unique key is (mid + environment). Same MID on the other env is allowed.
+    const conflict = items.find((item) => {
+      if (editingId && item.id === editingId) return false
+      const mid = String(item.mid || '').trim()
+      const env = item.environment === 'production' ? 'production' : 'uat'
+      return mid === body.mid && env === body.environment
+    })
+    if (conflict) {
+      setError(t('merchantVault.duplicateMidEnv'))
+      return
+    }
     setLoading(true)
     try {
-      const body = {
-        merchantName: form.merchantName.trim(),
-        mid: form.mid.trim(),
-        secretKey: form.secretKey,
-        environment: form.environment === 'production' ? 'production' : 'uat',
-      }
       if (editingId) {
         await api.put(`/api/merchants/${editingId}`, body, { headers: vaultHeaders() })
       } else {
@@ -356,7 +377,12 @@ export default function MerchantVaultPicker({
       setForm(emptyForm())
       await loadItems()
     } catch (err) {
-      setError(safeApiMessage(err, t, t('merchantVault.saveError')))
+      const code = err?.response?.data?.error
+      if (code === 'DUPLICATE_MID') {
+        setError(t('merchantVault.duplicateMidEnv'))
+      } else {
+        setError(safeApiMessage(err, t, t('merchantVault.saveError')))
+      }
     } finally {
       setLoading(false)
     }

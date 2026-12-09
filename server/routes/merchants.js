@@ -81,7 +81,8 @@ function handleStoreError(res, err, fallbackMessage) {
   if (code === '23505' || /duplicate|unique/i.test(msg)) {
     return res.status(409).json({
       error: 'DUPLICATE_MID',
-      message: 'This Merchant ID already exists for that environment.',
+      message:
+        'This Merchant ID already exists for that environment. The same MID can still be added under the other environment (UAT vs Production).',
     })
   }
   console.error('[merchants]', briefError(err))
