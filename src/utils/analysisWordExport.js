@@ -330,7 +330,7 @@ export async function downloadAnalysisWordReport(snapshot) {
   children.push(heading1(labels.chapterTrends || '3. Trends'))
   children.push(
     muted(
-      `${labels.timeFilter || 'Time filter'}: count=${timeFilters.count || '—'}, rate=${timeFilters.rate || '—'}, amount=${timeFilters.amount || '—'}, SR=${timeFilters.sr || '—'}`
+      `${labels.timeFilter || 'Time filter'}: count=${timeFilters.count || '—'}, rate=${timeFilters.rate || '—'}, amount=${timeFilters.amount || '—'}, SR=${timeFilters.sr || '—'}, conversion=${timeFilters.conversion || '—'}, channel=${timeFilters.channel || '—'}, hourly=${timeFilters.hourly || '—'}, rejected=${timeFilters.rejected || '—'}, response=${timeFilters.response || '—'}, fees=${timeFilters.fees || '—'}, card=${timeFilters.card || '—'}`
     )
   )
   if (pivots.count) {

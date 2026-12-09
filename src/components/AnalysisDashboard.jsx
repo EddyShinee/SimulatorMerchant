@@ -12,27 +12,27 @@ import {
   computeRejectedInsights,
   computeSuccessRate,
   countByCardType,
-  countByChannelAndStatus,
   countByCountry,
   countByGroupAndStatus,
   countByResponseCode,
   countByResponseDescription,
+  countByTimeAndCategory,
   downloadTransactionCsv,
+  feeBreakdownOverTime,
   formatDateTime,
+  funnelOverTime,
+  getRejectedRows,
   pivotTable,
   rateByGroupAndStatus,
+  srMetricsByTimeAndCategory,
   successRateByChannel,
   successRateByPaymentGroup,
   sumAmountByChannel,
   sumAmountByGroupAndStatus,
-  sumAmountByStatus,
 } from '../utils/transactionAnalysis.js'
 import StatusTimeChart from './analysis/StatusTimeChart.jsx'
 import SingleSeriesChart from './analysis/SingleSeriesChart.jsx'
-import AmountPieChart from './analysis/AmountPieChart.jsx'
 import FunnelChart from './analysis/FunnelChart.jsx'
-import ChannelSrChart from './analysis/ChannelSrChart.jsx'
-import ChannelStatusChart from './analysis/ChannelStatusChart.jsx'
 import CopyTableButton, { MetricsExportBar, TableToolbar } from './analysis/CopyTableButton.jsx'
 import { formatPercentLabel } from './analysis/chartLabels.jsx'
 import {
@@ -41,7 +41,6 @@ import {
   waitForReportLayout,
 } from '../utils/analysisWordExport.js'
 
-const REJECTED_TIME_FILTERS = ['Day', 'Week', 'Month']
 const ReportExportContext = createContext(false)
 
 function Metric({ label, value }) {
@@ -243,7 +242,6 @@ export default function AnalysisDashboard({ rows, meta }) {
   const channelSr = useMemo(() => successRateByChannel(filteredRows), [filteredRows])
   const paymentGroups = useMemo(() => successRateByPaymentGroup(filteredRows), [filteredRows])
   const channelAmount = useMemo(() => sumAmountByChannel(filteredRows), [filteredRows])
-  const channelStatus = useMemo(() => countByChannelAndStatus(filteredRows), [filteredRows])
   const responseCodes = useMemo(() => countByResponseCode(filteredRows), [filteredRows])
   const responseDescs = useMemo(() => countByResponseDescription(filteredRows), [filteredRows])
   const cardTypes = useMemo(() => countByCardType(filteredRows), [filteredRows])
@@ -258,7 +256,20 @@ export default function AnalysisDashboard({ rows, meta }) {
   const [timeSr, setTimeSr] = useState('Month')
   const [chartSrCount, setChartSrCount] = useState('Line')
   const [chartSrRate, setChartSrRate] = useState('Line')
+  const [timeConversion, setTimeConversion] = useState('Month')
+  const [chartConversion, setChartConversion] = useState('Bar')
+  const [timeChannel, setTimeChannel] = useState('Month')
+  const [chartChannel, setChartChannel] = useState('Bar')
+  const [timeHourly, setTimeHourly] = useState('Hour')
+  const [chartHourly, setChartHourly] = useState('Bar')
   const [timeRejected, setTimeRejected] = useState('Month')
+  const [chartRejected, setChartRejected] = useState('Bar')
+  const [timeResponse, setTimeResponse] = useState('Month')
+  const [chartResponse, setChartResponse] = useState('Bar')
+  const [timeFees, setTimeFees] = useState('Month')
+  const [chartFees, setChartFees] = useState('Bar')
+  const [timeCard, setTimeCard] = useState('Month')
+  const [chartCard, setChartCard] = useState('Bar')
 
   const rejectedInsights = useMemo(
     () => computeRejectedInsights(filteredRows, { timeFilter: timeRejected }),
@@ -294,7 +305,6 @@ export default function AnalysisDashboard({ rows, meta }) {
     return computeSuccessRate(bucketed, groupCol)
   }, [filteredRows, timeSr])
 
-  const pieData = useMemo(() => sumAmountByStatus(filteredRows), [filteredRows])
   const feeChartData = useMemo(
     () => [
       { label: 'MDR / Fees', totalAmount: fees.mdr },
@@ -303,6 +313,123 @@ export default function AnalysisDashboard({ rows, meta }) {
       { label: 'Net Amount', totalAmount: fees.net },
     ],
     [fees]
+  )
+
+  const funnelTimeData = useMemo(
+    () => funnelOverTime(filteredRows, timeConversion),
+    [filteredRows, timeConversion]
+  )
+
+  const channelOverTime = useMemo(
+    () => countByTimeAndCategory(filteredRows, timeChannel, 'channel', { topN: 8, otherLabel: 'Other' }),
+    [filteredRows, timeChannel]
+  )
+  const channelStatusOverTime = useMemo(
+    () => countByTimeAndCategory(filteredRows, timeChannel, 'status', { topN: 10 }),
+    [filteredRows, timeChannel]
+  )
+  const channelSrOverTime = useMemo(
+    () => srMetricsByTimeAndCategory(filteredRows, timeChannel, 'channel', { topN: 8, metric: 'srRate' }),
+    [filteredRows, timeChannel]
+  )
+  const channelDeclineOverTime = useMemo(
+    () =>
+      srMetricsByTimeAndCategory(filteredRows, timeChannel, 'channel', {
+        topN: 8,
+        metric: 'declineRate',
+      }),
+    [filteredRows, timeChannel]
+  )
+  const paymentGroupOverTime = useMemo(
+    () =>
+      countByTimeAndCategory(filteredRows, timeChannel, 'paymentGroup', {
+        topN: 8,
+        otherLabel: 'Other',
+      }),
+    [filteredRows, timeChannel]
+  )
+  const paymentGroupSrOverTime = useMemo(
+    () =>
+      srMetricsByTimeAndCategory(filteredRows, timeChannel, 'paymentGroup', {
+        topN: 8,
+        metric: 'srRate',
+      }),
+    [filteredRows, timeChannel]
+  )
+  const channelAmountOverTime = useMemo(() => {
+    const { rows: bucketed, groupCol } = addTimeBucket(filteredRows, timeChannel)
+    const topChannels = new Set(
+      [...new Set(bucketed.map((r) => r.channel).filter(Boolean))]
+        .map((ch) => ({
+          ch,
+          n: bucketed.filter((r) => r.channel === ch).length,
+        }))
+        .sort((a, b) => b.n - a.n)
+        .slice(0, 8)
+        .map((x) => x.ch)
+    )
+    return sumAmountByGroupAndStatus(
+      bucketed
+        .filter((r) => r.channel && topChannels.has(r.channel))
+        .map((r) => ({ ...r, status: r.channel })),
+      groupCol
+    ).map((d) => ({ ...d, count: d.totalAmount }))
+  }, [filteredRows, timeChannel])
+
+  const hourlyTrendData = useMemo(() => {
+    if (timeHourly === 'Hour') return null
+    const { rows: bucketed, groupCol } = addTimeBucket(filteredRows, timeHourly)
+    return computeSuccessRate(bucketed, groupCol)
+  }, [filteredRows, timeHourly])
+
+  const responseOverTime = useMemo(
+    () =>
+      countByTimeAndCategory(filteredRows, timeResponse, 'responseDescription', {
+        topN: 8,
+        otherLabel: 'Other',
+      }),
+    [filteredRows, timeResponse]
+  )
+  const responseCodeOverTime = useMemo(
+    () =>
+      countByTimeAndCategory(filteredRows, timeResponse, 'responseCode', {
+        topN: 8,
+        otherLabel: 'Other',
+      }),
+    [filteredRows, timeResponse]
+  )
+  const rejectedCodeOverTime = useMemo(
+    () =>
+      countByTimeAndCategory(getRejectedRows(filteredRows), timeRejected, 'responseCode', {
+        topN: 8,
+        otherLabel: 'Other',
+      }),
+    [filteredRows, timeRejected]
+  )
+  const rejectedChannelPairOverTime = useMemo(
+    () =>
+      countByTimeAndCategory(
+        getRejectedRows(filteredRows).map((r) => ({
+          ...r,
+          channelReason: `${r.channel || '—'} · ${r.responseDescription || r.responseCode || 'Unknown'}`,
+        })),
+        timeRejected,
+        'channelReason',
+        { topN: 8, otherLabel: 'Other' }
+      ),
+    [filteredRows, timeRejected]
+  )
+  const feesOverTime = useMemo(
+    () => feeBreakdownOverTime(filteredRows, timeFees),
+    [filteredRows, timeFees]
+  )
+  const cardOverTime = useMemo(
+    () => countByTimeAndCategory(filteredRows, timeCard, 'cardType', { topN: 8, otherLabel: 'Other' }),
+    [filteredRows, timeCard]
+  )
+  const countryOverTime = useMemo(
+    () => countByTimeAndCategory(filteredRows, timeCard, 'country', { topN: 10, otherLabel: 'Other' }),
+    [filteredRows, timeCard]
   )
 
   const statusEntries = Object.entries(profile.statusCounts).sort((a, b) => b[1] - a[1])
@@ -436,7 +563,13 @@ export default function AnalysisDashboard({ rows, meta }) {
           rate: timeRate,
           amount: timeAmount,
           sr: timeSr,
+          conversion: timeConversion,
+          channel: timeChannel,
+          hourly: timeHourly,
           rejected: timeRejected,
+          response: timeResponse,
+          fees: timeFees,
+          card: timeCard,
         },
         channelSr,
         paymentGroups,
@@ -786,7 +919,32 @@ export default function AnalysisDashboard({ rows, meta }) {
               </>
             )}
           </div>
-          <FunnelChart data={conversion.funnel} title={t('analysis.insights.funnel')}  exportChapter="summary" />
+          <div className="mb-4 space-y-3">
+            <RadioGroup
+              label={t('analysis.insights.timeFilter')}
+              options={TIME_FILTERS}
+              value={timeConversion}
+              onChange={setTimeConversion}
+            />
+            <RadioGroup
+              label={t('analysis.insights.chartType')}
+              options={CHART_TYPES}
+              value={chartConversion}
+              onChange={setChartConversion}
+            />
+          </div>
+          <StatusTimeChart
+            data={funnelTimeData}
+            chartType={chartConversion}
+            stacked
+            title={t('analysis.insights.funnelOverTime')}
+            xAxisLabel={t('analysis.insights.timeAxis')}
+            yAxisLabel={t('analysis.insights.countAxis')}
+            exportChapter="summary"
+          />
+          <div className="mt-6">
+            <FunnelChart data={conversion.funnel} title={t('analysis.insights.funnel')} exportChapter="summary" />
+          </div>
         </Section>
       )}
 
@@ -931,9 +1089,6 @@ export default function AnalysisDashboard({ rows, meta }) {
               />
             </div>
           </details>
-          <div className="mt-6">
-            <AmountPieChart data={pieData} title={t('analysis.insights.amountPie')}  exportChapter="trends" />
-          </div>
         </Section>
       )}
 
@@ -999,63 +1154,105 @@ export default function AnalysisDashboard({ rows, meta }) {
       >
       {hasChannel && hasStatus && (
         <Section title={`📡 ${t('analysis.insights.channel')}`}>
-          <ChannelSrChart data={channelSr} title={t('analysis.insights.channelSr')}  exportChapter="channels" />
-          <div className="mt-6">
-            <ChannelStatusChart
-              data={channelStatus}
-              title={t('analysis.insights.channelCount')}
-              exportChapter="channels"
+          <div className="mb-4 space-y-3">
+            <RadioGroup
+              label={t('analysis.insights.timeFilter')}
+              options={TIME_FILTERS}
+              value={timeChannel}
+              onChange={setTimeChannel}
+            />
+            <RadioGroup
+              label={t('analysis.insights.chartType')}
+              options={CHART_TYPES}
+              value={chartChannel}
+              onChange={setChartChannel}
             />
           </div>
-          {hasAmount && channelAmount.length > 0 && (
-            <div className="mt-6">
-              <SingleSeriesChart
-                data={channelAmount}
-                xKey="channel"
-                yKey="totalAmount"
-                chartType="Bar"
-                title={t('analysis.insights.channelAmount')}
-                color="#3b82f6"
+          <div className="space-y-6">
+            <StatusTimeChart
+              data={channelOverTime}
+              chartType={chartChannel}
+              stacked
+              title={t('analysis.insights.channelOverTime')}
+              xAxisLabel={t('analysis.insights.timeAxis')}
+              yAxisLabel={t('analysis.insights.countAxis')}
+              exportChapter="channels"
+            />
+            <StatusTimeChart
+              data={channelSrOverTime}
+              chartType={chartChannel}
+              title={t('analysis.insights.channelSrOverTime')}
+              valueKey="rate"
+              yMax={100}
+              valueFormatter={(v) => formatPercentLabel(v)}
+              xAxisLabel={t('analysis.insights.timeAxis')}
+              yAxisLabel={t('analysis.insights.srRate')}
+              exportChapter="channels"
+            />
+            <StatusTimeChart
+              data={channelDeclineOverTime}
+              chartType={chartChannel}
+              title={t('analysis.insights.channelDeclineOverTime')}
+              valueKey="rate"
+              yMax={100}
+              valueFormatter={(v) => formatPercentLabel(v)}
+              xAxisLabel={t('analysis.insights.timeAxis')}
+              yAxisLabel={t('analysis.insights.declineRate')}
+              exportChapter="channels"
+            />
+            <StatusTimeChart
+              data={channelStatusOverTime}
+              chartType={chartChannel}
+              stacked
+              title={t('analysis.insights.channelStatusOverTime')}
+              xAxisLabel={t('analysis.insights.timeAxis')}
+              yAxisLabel={t('analysis.insights.countAxis')}
+              exportChapter="channels"
+            />
+            {hasAmount && channelAmountOverTime.length > 0 && (
+              <StatusTimeChart
+                data={channelAmountOverTime}
+                chartType={chartChannel}
+                stacked
+                title={t('analysis.insights.channelAmountOverTime')}
                 valueFormatter={(v) => formatVnd(v)}
-                seriesName={t('analysis.insights.amount')}
-                xAxisLabel={t('analysis.insights.channelCol')}
+                xAxisLabel={t('analysis.insights.timeAxis')}
                 yAxisLabel={t('analysis.insights.amount')}
-             exportChapter="channels" />
-            </div>
-          )}
-          {hasGroup && (
-            <div className="mt-6">
-              <SingleSeriesChart
-                data={paymentGroups}
-                xKey="group"
-                yKey="total"
-                chartType="Bar"
-                title={t('analysis.insights.paymentGroup')}
-                color="#0ea5e9"
-                seriesName={t('analysis.insights.countAxis')}
-                xAxisLabel={t('analysis.insights.paymentGroupAxis')}
-                yAxisLabel={t('analysis.insights.countAxis')}
-             exportChapter="channels" />
-              <div className="mt-4">
-                <ChannelSrChart
-                  data={paymentGroups.map((g) => ({
-                    channel: g.group,
-                    total: g.total,
-                    srRate: g.srRate,
-                    declineRate: g.declineRate,
-                    expiredRate: g.expiredRate,
-                  }))}
-                  title={t('analysis.insights.paymentGroupSr')}
-             exportChapter="channels" />
-              </div>
-            </div>
-          )}
+                exportChapter="channels"
+              />
+            )}
+            {hasGroup && (
+              <>
+                <StatusTimeChart
+                  data={paymentGroupOverTime}
+                  chartType={chartChannel}
+                  stacked
+                  title={t('analysis.insights.paymentGroupOverTime')}
+                  xAxisLabel={t('analysis.insights.timeAxis')}
+                  yAxisLabel={t('analysis.insights.countAxis')}
+                  exportChapter="channels"
+                />
+                <StatusTimeChart
+                  data={paymentGroupSrOverTime}
+                  chartType={chartChannel}
+                  title={t('analysis.insights.paymentGroupSrOverTime')}
+                  valueKey="rate"
+                  yMax={100}
+                  valueFormatter={(v) => formatPercentLabel(v)}
+                  xAxisLabel={t('analysis.insights.timeAxis')}
+                  yAxisLabel={t('analysis.insights.srRate')}
+                  exportChapter="channels"
+                />
+              </>
+            )}
+          </div>
           <details className="mt-4">
             <summary className="cursor-pointer text-sm text-brand-600">
               {t('analysis.insights.viewChannelTable')}
             </summary>
-            <div className="mt-2">
+            <div className="mt-2 space-y-4">
               <TableToolbar
+                title={t('analysis.insights.channelSr')}
                 headers={[
                   t('analysis.insights.channelCol'),
                   'Total',
@@ -1100,6 +1297,74 @@ export default function AnalysisDashboard({ rows, meta }) {
                   </table>
                 </div>
               </TableToolbar>
+              {hasAmount && channelAmount.length > 0 && (
+                <TableToolbar
+                  title={t('analysis.insights.channelAmount')}
+                  headers={[t('analysis.insights.channelCol'), t('analysis.insights.amount')]}
+                  rows={channelAmount.map((row) => [row.channel, formatVnd(row.totalAmount)])}
+                >
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-700">
+                          <th className="px-2 py-1 text-left">{t('analysis.insights.channelCol')}</th>
+                          <th className="px-2 py-1 text-right">{t('analysis.insights.amount')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {channelAmount.map((row) => (
+                          <tr key={row.channel} className="border-b border-slate-100 dark:border-slate-800">
+                            <td className="px-2 py-1 font-mono">{row.channel}</td>
+                            <td className="px-2 py-1 text-right">{formatVnd(row.totalAmount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </TableToolbar>
+              )}
+              {hasGroup && (
+                <TableToolbar
+                  title={t('analysis.insights.paymentGroup')}
+                  headers={[
+                    t('analysis.insights.paymentGroupAxis'),
+                    'Total',
+                    'SR Rate',
+                    'Decline',
+                  ]}
+                  rows={paymentGroups.map((row) => [
+                    row.group,
+                    row.total,
+                    formatPercentLabel(row.srRate),
+                    formatPercentLabel(row.declineRate),
+                  ])}
+                >
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-700">
+                          <th className="px-2 py-1 text-left">{t('analysis.insights.paymentGroupAxis')}</th>
+                          <th className="px-2 py-1 text-right">Total</th>
+                          <th className="px-2 py-1 text-right">SR Rate</th>
+                          <th className="px-2 py-1 text-right">Decline</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {paymentGroups.map((row) => (
+                          <tr key={row.group} className="border-b border-slate-100 dark:border-slate-800">
+                            <td className="px-2 py-1 font-mono">{row.group}</td>
+                            <td className="px-2 py-1 text-right">{row.total}</td>
+                            <td className="px-2 py-1 text-right">{formatPercentLabel(row.srRate)}</td>
+                            <td className="px-2 py-1 text-right">
+                              {formatPercentLabel(row.declineRate)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </TableToolbar>
+              )}
             </div>
           </details>
         </Section>
@@ -1107,33 +1372,81 @@ export default function AnalysisDashboard({ rows, meta }) {
 
       {hasStatus && (
         <Section title={`🕐 ${t('analysis.insights.hourly')}`} defaultOpen={false}>
-          <SingleSeriesChart
-            data={hourlyData}
-            xKey="label"
-            yKey="count"
-            chartType="Bar"
-            title={t('analysis.insights.hourlyCount')}
-            color="#64748b"
-            seriesName={t('analysis.insights.countAxis')}
-            xAxisLabel={t('analysis.insights.hourAxis')}
-            yAxisLabel={t('analysis.insights.countAxis')}
-             exportChapter="channels" />
-          <div className="mt-6">
-            <SingleSeriesChart
-              data={hourlyData}
-              xKey="label"
-              yKey="srRate"
-              chartType="Line"
-              title={t('analysis.insights.hourlySr')}
-              color="#22c55e"
-              yMax={100}
-              valueFormatter={(v) => formatPercentLabel(v)}
-              seriesName={t('analysis.insights.srRate')}
-              xAxisLabel={t('analysis.insights.hourAxis')}
-              yAxisLabel={t('analysis.insights.srRate')}
-              exportChapter="channels"
+          <div className="mb-4 space-y-3">
+            <RadioGroup
+              label={t('analysis.insights.timeFilter')}
+              options={TIME_FILTERS}
+              value={timeHourly}
+              onChange={setTimeHourly}
+            />
+            <RadioGroup
+              label={t('analysis.insights.chartType')}
+              options={CHART_TYPES}
+              value={chartHourly}
+              onChange={setChartHourly}
             />
           </div>
+          {timeHourly === 'Hour' ? (
+            <>
+              <SingleSeriesChart
+                data={hourlyData}
+                xKey="label"
+                yKey="count"
+                chartType={chartHourly}
+                title={t('analysis.insights.hourlyCount')}
+                color="#64748b"
+                seriesName={t('analysis.insights.countAxis')}
+                xAxisLabel={t('analysis.insights.hourAxis')}
+                yAxisLabel={t('analysis.insights.countAxis')}
+                exportChapter="channels"
+              />
+              <div className="mt-6">
+                <SingleSeriesChart
+                  data={hourlyData}
+                  xKey="label"
+                  yKey="srRate"
+                  chartType={chartHourly}
+                  title={t('analysis.insights.hourlySr')}
+                  color="#22c55e"
+                  yMax={100}
+                  valueFormatter={(v) => formatPercentLabel(v)}
+                  seriesName={t('analysis.insights.srRate')}
+                  xAxisLabel={t('analysis.insights.hourAxis')}
+                  yAxisLabel={t('analysis.insights.srRate')}
+                  exportChapter="channels"
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <SingleSeriesChart
+                data={hourlyTrendData || []}
+                yKey="srCount"
+                chartType={chartHourly}
+                title={t('analysis.insights.hourlyTrendCount')}
+                color="#64748b"
+                seriesName={t('analysis.insights.countAxis')}
+                xAxisLabel={t('analysis.insights.timeAxis')}
+                yAxisLabel={t('analysis.insights.countAxis')}
+                exportChapter="channels"
+              />
+              <div className="mt-6">
+                <SingleSeriesChart
+                  data={hourlyTrendData || []}
+                  yKey="srRate"
+                  chartType={chartHourly}
+                  title={t('analysis.insights.hourlyTrendSr')}
+                  color="#22c55e"
+                  yMax={100}
+                  valueFormatter={(v) => formatPercentLabel(v)}
+                  seriesName={t('analysis.insights.srRate')}
+                  xAxisLabel={t('analysis.insights.timeAxis')}
+                  yAxisLabel={t('analysis.insights.srRate')}
+                  exportChapter="channels"
+                />
+              </div>
+            </>
+          )}
         </Section>
       )}
 
@@ -1145,6 +1458,20 @@ export default function AnalysisDashboard({ rows, meta }) {
       >
       {hasRejected && (
         <Section title={`🚫 ${t('analysis.insights.rejectedSection')}`}>
+          <div className="mb-4 space-y-3">
+            <RadioGroup
+              label={t('analysis.insights.timeFilter')}
+              options={TIME_FILTERS}
+              value={timeRejected}
+              onChange={setTimeRejected}
+            />
+            <RadioGroup
+              label={t('analysis.insights.chartType')}
+              options={CHART_TYPES}
+              value={chartRejected}
+              onChange={setChartRejected}
+            />
+          </div>
           <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Metric label={t('analysis.insights.rejectedCount')} value={rejectedInsights.count} />
             <Metric
@@ -1166,78 +1493,105 @@ export default function AnalysisDashboard({ rows, meta }) {
           </div>
 
           <div className="space-y-6">
-            <SingleSeriesChart
-              data={rejectedInsights.byReason}
-              xKey="description"
-              yKey="count"
-              chartType="Bar"
-              title={t('analysis.insights.rejectedByReason')}
-              color="#ef4444"
-              seriesName={t('analysis.insights.countAxis')}
-              xAxisLabel={t('analysis.insights.reasonCol')}
+            <StatusTimeChart
+              data={rejectedInsights.reasonOverTimeSeries}
+              chartType={chartRejected}
+              stacked
+              title={t('analysis.insights.rejectedOverTime')}
+              xAxisLabel={t('analysis.insights.timeAxis')}
               yAxisLabel={t('analysis.insights.countAxis')}
-             exportChapter="failures" />
-
-            <SingleSeriesChart
-              data={rejectedInsights.byCode}
-              xKey="code"
-              yKey="count"
-              chartType="Bar"
-              title={t('analysis.insights.rejectedByCode')}
-              color="#dc2626"
-              seriesName={t('analysis.insights.countAxis')}
-              xAxisLabel={t('analysis.insights.response')}
-              yAxisLabel={t('analysis.insights.countAxis')}
-             exportChapter="failures" />
-
-            {rejectedInsights.byChannelReason.length > 0 && (
-              <SingleSeriesChart
-                data={rejectedInsights.byChannelReason.map((p) => ({
-                  pair: `${p.channel} · ${p.reason}`,
-                  count: p.count,
-                }))}
-                xKey="pair"
-                yKey="count"
-                chartType="Bar"
-                title={t('analysis.insights.rejectedChannelReason')}
-                color="#f97316"
-                seriesName={t('analysis.insights.countAxis')}
-                xAxisLabel={t('analysis.insights.channelReasonCol')}
-                yAxisLabel={t('analysis.insights.countAxis')}
-             exportChapter="failures" />
-            )}
-
-            {rejectedInsights.channelReasonSeries.length > 0 && (
+              exportChapter="failures"
+            />
+            {rejectedCodeOverTime.length > 0 && (
               <StatusTimeChart
-                data={rejectedInsights.channelReasonSeries}
-                chartType="Bar"
-                title={t('analysis.insights.rejectedChannelTopReasons')}
-                xAxisLabel={t('analysis.insights.channelCol')}
-                yAxisLabel={t('analysis.insights.countAxis')}
-                exportChapter="failures"
-              />
-            )}
-
-            <div>
-              <div className="mb-3">
-                <RadioGroup
-                  label={t('analysis.insights.timeFilter')}
-                  options={REJECTED_TIME_FILTERS}
-                  value={timeRejected}
-                  onChange={setTimeRejected}
-                />
-              </div>
-              <StatusTimeChart
-                data={rejectedInsights.reasonOverTimeSeries}
-                chartType="Bar"
+                data={rejectedCodeOverTime}
+                chartType={chartRejected}
                 stacked
-                title={t('analysis.insights.rejectedOverTime')}
+                title={t('analysis.insights.rejectedCodeOverTime')}
                 xAxisLabel={t('analysis.insights.timeAxis')}
                 yAxisLabel={t('analysis.insights.countAxis')}
                 exportChapter="failures"
               />
-            </div>
+            )}
+            {rejectedChannelPairOverTime.length > 0 && (
+              <StatusTimeChart
+                data={rejectedChannelPairOverTime}
+                chartType={chartRejected}
+                stacked
+                title={t('analysis.insights.rejectedChannelReasonOverTime')}
+                xAxisLabel={t('analysis.insights.timeAxis')}
+                yAxisLabel={t('analysis.insights.countAxis')}
+                exportChapter="failures"
+              />
+            )}
           </div>
+
+          <details className="mt-4">
+            <summary className="cursor-pointer text-sm text-brand-600">
+              {t('analysis.insights.rejectedByReason')}
+            </summary>
+            <div className="mt-2 space-y-4">
+              <TableToolbar
+                title={t('analysis.insights.rejectedByCode')}
+                headers={[t('analysis.insights.response'), t('analysis.insights.countAxis')]}
+                rows={rejectedInsights.byCode.map((row) => [row.code, row.count])}
+              >
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-700">
+                        <th className="px-2 py-1 text-left">{t('analysis.insights.response')}</th>
+                        <th className="px-2 py-1 text-right">{t('analysis.insights.countAxis')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rejectedInsights.byCode.map((row) => (
+                        <tr key={row.code} className="border-b border-slate-100 dark:border-slate-800">
+                          <td className="px-2 py-1 font-mono">{row.code}</td>
+                          <td className="px-2 py-1 text-right">{row.count}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </TableToolbar>
+              {rejectedInsights.byChannelReason.length > 0 && (
+                <TableToolbar
+                  title={t('analysis.insights.rejectedChannelReason')}
+                  headers={[
+                    t('analysis.insights.channelReasonCol'),
+                    t('analysis.insights.countAxis'),
+                  ]}
+                  rows={rejectedInsights.byChannelReason.map((p) => [
+                    `${p.channel} · ${p.reason}`,
+                    p.count,
+                  ])}
+                >
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-700">
+                          <th className="px-2 py-1 text-left">{t('analysis.insights.channelReasonCol')}</th>
+                          <th className="px-2 py-1 text-right">{t('analysis.insights.countAxis')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rejectedInsights.byChannelReason.map((p) => (
+                          <tr
+                            key={`${p.channel}|${p.reason}`}
+                            className="border-b border-slate-100 dark:border-slate-800"
+                          >
+                            <td className="px-2 py-1">{p.channel} · {p.reason}</td>
+                            <td className="px-2 py-1 text-right">{p.count}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </TableToolbar>
+              )}
+            </div>
+          </details>
 
           <div className="mt-6">
             <TableToolbar
@@ -1389,34 +1743,44 @@ export default function AnalysisDashboard({ rows, meta }) {
 
       {hasResponse && (
         <Section title={`🔢 ${t('analysis.insights.responseCodes')}`} defaultOpen={false}>
-          {responseDescs.length > 0 && (
-            <SingleSeriesChart
-              data={responseDescs.slice(0, 15)}
-              xKey="description"
-              yKey="count"
-              chartType="Bar"
-              title={t('analysis.insights.responseDesc')}
-              color="#8b5cf6"
-              seriesName={t('analysis.insights.countAxis')}
-              xAxisLabel={t('analysis.insights.response')}
-              yAxisLabel={t('analysis.insights.countAxis')}
-             exportChapter="failures" />
-          )}
-          {responseCodes.length > 0 && (
-            <div className="mt-6">
-              <SingleSeriesChart
-                data={responseCodes.slice(0, 15)}
-                xKey="code"
-                yKey="count"
-                chartType="Bar"
-                title={t('analysis.insights.responseCodeChart')}
-                color="#6366f1"
-                seriesName={t('analysis.insights.countAxis')}
-                xAxisLabel={t('analysis.insights.response')}
+          <div className="mb-4 space-y-3">
+            <RadioGroup
+              label={t('analysis.insights.timeFilter')}
+              options={TIME_FILTERS}
+              value={timeResponse}
+              onChange={setTimeResponse}
+            />
+            <RadioGroup
+              label={t('analysis.insights.chartType')}
+              options={CHART_TYPES}
+              value={chartResponse}
+              onChange={setChartResponse}
+            />
+          </div>
+          <div className="space-y-6">
+            {responseOverTime.length > 0 && (
+              <StatusTimeChart
+                data={responseOverTime}
+                chartType={chartResponse}
+                stacked
+                title={t('analysis.insights.responseOverTime')}
+                xAxisLabel={t('analysis.insights.timeAxis')}
                 yAxisLabel={t('analysis.insights.countAxis')}
-             exportChapter="failures" />
-            </div>
-          )}
+                exportChapter="failures"
+              />
+            )}
+            {responseCodeOverTime.length > 0 && (
+              <StatusTimeChart
+                data={responseCodeOverTime}
+                chartType={chartResponse}
+                stacked
+                title={t('analysis.insights.responseCodeOverTime')}
+                xAxisLabel={t('analysis.insights.timeAxis')}
+                yAxisLabel={t('analysis.insights.countAxis')}
+                exportChapter="failures"
+              />
+            )}
+          </div>
           <div className="mt-4">
             <TableToolbar
               headers={[t('analysis.insights.response'), 'Count']}
@@ -1457,57 +1821,162 @@ export default function AnalysisDashboard({ rows, meta }) {
       >
       {fees.count > 0 && (
         <Section title={`💸 ${t('analysis.insights.fees')}`} defaultOpen={false}>
+          <div className="mb-4 space-y-3">
+            <RadioGroup
+              label={t('analysis.insights.timeFilter')}
+              options={TIME_FILTERS}
+              value={timeFees}
+              onChange={setTimeFees}
+            />
+            <RadioGroup
+              label={t('analysis.insights.chartType')}
+              options={CHART_TYPES}
+              value={chartFees}
+              onChange={setChartFees}
+            />
+          </div>
           <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Metric label="MDR / Fees" value={formatVnd(fees.mdr)} />
             <Metric label="Trans Fees" value={formatVnd(fees.transFees)} />
             <Metric label="VAT" value={formatVnd(fees.vat)} />
             <Metric label="Net" value={formatVnd(fees.net)} />
           </div>
-          <SingleSeriesChart
-            data={feeChartData}
-            xKey="label"
-            yKey="totalAmount"
-            chartType="Bar"
-            title={t('analysis.insights.feeBreakdown')}
-            color="#14b8a6"
+          <StatusTimeChart
+            data={feesOverTime}
+            chartType={chartFees}
+            stacked
+            title={t('analysis.insights.feeOverTime')}
             valueFormatter={(v) => formatVnd(v)}
-            seriesName={t('analysis.insights.amount')}
-            xAxisLabel={t('analysis.insights.feeTypeAxis')}
+            xAxisLabel={t('analysis.insights.timeAxis')}
             yAxisLabel={t('analysis.insights.amount')}
-             exportChapter="economics" />
+            exportChapter="economics"
+          />
+          <details className="mt-4">
+            <summary className="cursor-pointer text-sm text-brand-600">
+              {t('analysis.insights.feeBreakdown')}
+            </summary>
+            <div className="mt-2">
+              <TableToolbar
+                headers={[t('analysis.insights.feeTypeAxis'), t('analysis.insights.amount')]}
+                rows={feeChartData.map((row) => [row.label, formatVnd(row.totalAmount)])}
+              >
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-700">
+                      <th className="py-1 text-left">{t('analysis.insights.feeTypeAxis')}</th>
+                      <th className="py-1 text-right">{t('analysis.insights.amount')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {feeChartData.map((row) => (
+                      <tr key={row.label} className="border-b border-slate-100 dark:border-slate-800">
+                        <td className="py-1">{row.label}</td>
+                        <td className="py-1 text-right">{formatVnd(row.totalAmount)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableToolbar>
+            </div>
+          </details>
         </Section>
       )}
 
       {(hasCardType || hasCountry) && (
         <Section title={`🌍 ${t('analysis.insights.cardCountry')}`} defaultOpen={false}>
-          <div className="grid gap-6 lg:grid-cols-2">
-            {hasCardType && (
-              <SingleSeriesChart
-                data={cardTypes}
-                xKey="cardType"
-                yKey="count"
-                chartType="Bar"
-                title={t('analysis.insights.cardType')}
-                color="#f59e0b"
-                seriesName={t('analysis.insights.countAxis')}
-                xAxisLabel={t('analysis.insights.cardType')}
+          <div className="mb-4 space-y-3">
+            <RadioGroup
+              label={t('analysis.insights.timeFilter')}
+              options={TIME_FILTERS}
+              value={timeCard}
+              onChange={setTimeCard}
+            />
+            <RadioGroup
+              label={t('analysis.insights.chartType')}
+              options={CHART_TYPES}
+              value={chartCard}
+              onChange={setChartCard}
+            />
+          </div>
+          <div className="space-y-6">
+            {hasCardType && cardOverTime.length > 0 && (
+              <StatusTimeChart
+                data={cardOverTime}
+                chartType={chartCard}
+                stacked
+                title={t('analysis.insights.cardOverTime')}
+                xAxisLabel={t('analysis.insights.timeAxis')}
                 yAxisLabel={t('analysis.insights.countAxis')}
-             exportChapter="economics" />
+                exportChapter="economics"
+              />
             )}
-            {hasCountry && (
-              <SingleSeriesChart
-                data={countries}
-                xKey="country"
-                yKey="count"
-                chartType="Bar"
-                title={t('analysis.insights.country')}
-                color="#ef4444"
-                seriesName={t('analysis.insights.countAxis')}
-                xAxisLabel={t('analysis.insights.countryAxis')}
+            {hasCountry && countryOverTime.length > 0 && (
+              <StatusTimeChart
+                data={countryOverTime}
+                chartType={chartCard}
+                stacked
+                title={t('analysis.insights.countryOverTime')}
+                xAxisLabel={t('analysis.insights.timeAxis')}
                 yAxisLabel={t('analysis.insights.countAxis')}
-             exportChapter="economics" />
+                exportChapter="economics"
+              />
             )}
           </div>
+          <details className="mt-4">
+            <summary className="cursor-pointer text-sm text-brand-600">
+              {t('analysis.insights.viewTable')}
+            </summary>
+            <div className="mt-2 grid gap-4 lg:grid-cols-2">
+              {hasCardType && (
+                <TableToolbar
+                  title={t('analysis.insights.cardType')}
+                  headers={[t('analysis.insights.cardType'), t('analysis.insights.countAxis')]}
+                  rows={cardTypes.map((row) => [row.cardType, row.count])}
+                >
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-700">
+                        <th className="py-1 text-left">{t('analysis.insights.cardType')}</th>
+                        <th className="py-1 text-right">{t('analysis.insights.countAxis')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {cardTypes.map((row) => (
+                        <tr key={row.cardType} className="border-b border-slate-100 dark:border-slate-800">
+                          <td className="py-1">{row.cardType}</td>
+                          <td className="py-1 text-right">{row.count}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </TableToolbar>
+              )}
+              {hasCountry && (
+                <TableToolbar
+                  title={t('analysis.insights.country')}
+                  headers={[t('analysis.insights.countryAxis'), t('analysis.insights.countAxis')]}
+                  rows={countries.map((row) => [row.country, row.count])}
+                >
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-700">
+                        <th className="py-1 text-left">{t('analysis.insights.countryAxis')}</th>
+                        <th className="py-1 text-right">{t('analysis.insights.countAxis')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {countries.map((row) => (
+                        <tr key={row.country} className="border-b border-slate-100 dark:border-slate-800">
+                          <td className="py-1">{row.country}</td>
+                          <td className="py-1 text-right">{row.count}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </TableToolbar>
+              )}
+            </div>
+          </details>
         </Section>
       )}
 

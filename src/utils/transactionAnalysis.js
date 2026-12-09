@@ -511,6 +511,143 @@ export function countByChannelAndStatus(rows) {
   return countByGroupAndStatus(rows, 'channel')
 }
 
+/**
+ * Count rows by time bucket × category for StatusTimeChart.
+ * Keeps the top N categories by volume; folds the rest into otherLabel when set.
+ */
+export function countByTimeAndCategory(
+  rows,
+  timeFilter,
+  categoryKey,
+  { topN = 10, otherLabel = null } = {}
+) {
+  const { rows: bucketed, groupCol } = addTimeBucket(rows, timeFilter)
+  const catTotals = new Map()
+  for (const row of bucketed) {
+    const cat = row[categoryKey]
+    if (!cat || !row[groupCol]) continue
+    catTotals.set(cat, (catTotals.get(cat) || 0) + 1)
+  }
+  const top = [...catTotals.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, topN)
+    .map(([k]) => k)
+  const topSet = new Set(top)
+
+  const map = new Map()
+  for (const row of bucketed) {
+    if (!row[groupCol]) continue
+    let cat = row[categoryKey]
+    if (!cat) continue
+    if (!topSet.has(cat)) {
+      if (!otherLabel) continue
+      cat = otherLabel
+    }
+    const key = `${row[groupCol]}|${cat}`
+    map.set(key, (map.get(key) || 0) + 1)
+  }
+  return [...map.entries()].map(([key, count]) => {
+    const idx = key.lastIndexOf('|')
+    return { bucket: key.slice(0, idx), status: key.slice(idx + 1), count }
+  })
+}
+
+/** Fee components over time for stacked StatusTimeChart (status = fee type). */
+export function feeBreakdownOverTime(rows, timeFilter) {
+  const success = rows.filter((r) => isSuccessStatus(r.status))
+  const { rows: bucketed, groupCol } = addTimeBucket(success, timeFilter)
+  const buckets = new Map()
+  for (const row of bucketed) {
+    const b = row[groupCol]
+    if (!b) continue
+    const prev = buckets.get(b) || { bucket: b, mdr: 0, transFees: 0, vat: 0, net: 0 }
+    prev.mdr += row.mdrAmount ?? row.feeAmount ?? 0
+    prev.transFees += row.transFeesAmount || 0
+    prev.vat += row.vatAmount || 0
+    prev.net += row.netAmount != null ? row.netAmount : row.transactionAmount || 0
+    buckets.set(b, prev)
+  }
+  const series = []
+  for (const row of buckets.values()) {
+    series.push({ bucket: row.bucket, status: 'MDR / Fees', count: row.mdr })
+    series.push({ bucket: row.bucket, status: 'Trans Fees', count: row.transFees })
+    series.push({ bucket: row.bucket, status: 'VAT', count: row.vat })
+    series.push({ bucket: row.bucket, status: 'Net Amount', count: row.net })
+  }
+  return series
+}
+
+/**
+ * Funnel / status mix over time for StatusTimeChart (status counts per bucket).
+ * Omits a Total series so stacked bars sum to volume correctly.
+ */
+export function funnelOverTime(rows, timeFilter) {
+  const { rows: bucketed, groupCol } = addTimeBucket(rows, timeFilter)
+  const buckets = [...new Set(bucketed.map((r) => r[groupCol]).filter(Boolean))].sort()
+  const series = []
+  for (const bucket of buckets) {
+    const slice = bucketed.filter((r) => r[groupCol] === bucket)
+    const { counts } = statusTotals(slice)
+    for (const [status, count] of Object.entries(counts)) {
+      series.push({ bucket, status, count })
+    }
+  }
+  return series
+}
+
+/**
+ * SR / decline / expired rates by time bucket × category (channel or payment group).
+ * Returns rows shaped for StatusTimeChart with valueKey 'rate' (srRate by default via `metric`).
+ */
+export function srMetricsByTimeAndCategory(
+  rows,
+  timeFilter,
+  categoryKey,
+  { topN = 8, metric = 'srRate' } = {}
+) {
+  const { rows: bucketed, groupCol } = addTimeBucket(rows, timeFilter)
+  const catTotals = new Map()
+  for (const row of bucketed) {
+    const cat = row[categoryKey]
+    if (!cat || !row[groupCol]) continue
+    catTotals.set(cat, (catTotals.get(cat) || 0) + 1)
+  }
+  const top = [...catTotals.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, topN)
+    .map(([k]) => k)
+  const topSet = new Set(top)
+
+  const pairKeys = new Set()
+  for (const row of bucketed) {
+    if (!row[groupCol] || !row[categoryKey] || !topSet.has(row[categoryKey])) continue
+    pairKeys.add(`${row[groupCol]}\0${row[categoryKey]}`)
+  }
+
+  return [...pairKeys]
+    .map((key) => {
+      const [bucket, category] = key.split('\0')
+      const slice = bucketed.filter((r) => r[groupCol] === bucket && r[categoryKey] === category)
+      const { approved, settled, rejected, expired, srDenom } = statusTotals(slice)
+      const srCount = approved + settled
+      const metrics = {
+        srRate: srDenom > 0 ? roundPct(srCount / srDenom) : 0,
+        declineRate: srDenom > 0 ? roundPct(rejected / srDenom) : 0,
+        expiredRate: srDenom > 0 ? roundPct(expired / srDenom) : 0,
+        total: slice.length,
+        srCount,
+      }
+      return {
+        bucket,
+        status: category,
+        count: metrics[metric] ?? metrics.srRate,
+        rate: metrics[metric] ?? metrics.srRate,
+        ...metrics,
+      }
+    })
+    .sort((a, b) => a.bucket.localeCompare(b.bucket) || b.total - a.total)
+}
+
 export function computeHourlyProfile(rows) {
   const hours = Array.from({ length: 24 }, (_, i) => ({
     hour: i,
