@@ -5,6 +5,7 @@ import {
   HeadingLevel,
   ImageRun,
   Packer,
+  PageOrientation,
   Paragraph,
   Table,
   TableCell,
@@ -12,11 +13,32 @@ import {
   TextRun,
   WidthType,
 } from 'docx'
+import { formatPercentLabel } from '../components/analysis/chartLabels.jsx'
 import { chartNodeToPngBlob } from './chartExport.js'
 
-const THIN = { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' }
+const THIN = { style: BorderStyle.SINGLE, size: 4, color: 'D1D5DB' }
 const BORDERS = { top: THIN, bottom: THIN, left: THIN, right: THIN }
-const PAGE_WIDTH = 9360
+/** A4 landscape usable width (16838 DXA page − 0.375" margins each side). */
+const PAGE_WIDTH = 15758
+/** Chart size in Word px @ 96dpi — match full content width. */
+const CHART_WIDTH = Math.floor((PAGE_WIDTH * 96) / 1440)
+const CHART_HEIGHT = Math.round(CHART_WIDTH * 0.48)
+
+/** Soft report palette — avoids stark AI black/slate defaults. */
+const INK = {
+  title: '1E293B',
+  h1: '1E3A5F',
+  h2: '334155',
+  body: '3F3F46',
+  muted: '71717A',
+  table: '3F3F46',
+  tableHead: '1F2937',
+  tableHeadBg: 'F3F4F6',
+}
+const FONT = {
+  title: 'Georgia',
+  body: 'Calibri',
+}
 
 function slugify(text) {
   return (
@@ -33,44 +55,78 @@ function slugify(text) {
 function heading1(text) {
   return new Paragraph({
     heading: HeadingLevel.HEADING_1,
-    spacing: { before: 280, after: 120 },
-    children: [new TextRun({ text: String(text || ''), bold: true })],
+    spacing: { before: 320, after: 100 },
+    children: [
+      new TextRun({
+        text: String(text || ''),
+        bold: true,
+        font: FONT.body,
+        size: 26,
+        color: INK.h1,
+      }),
+    ],
   })
 }
 
 function heading2(text) {
   return new Paragraph({
     heading: HeadingLevel.HEADING_2,
-    spacing: { before: 200, after: 80 },
-    children: [new TextRun({ text: String(text || ''), bold: true })],
+    spacing: { before: 200, after: 72 },
+    children: [
+      new TextRun({
+        text: String(text || ''),
+        bold: true,
+        font: FONT.body,
+        size: 21,
+        color: INK.h2,
+      }),
+    ],
   })
 }
 
 function body(text) {
   return new Paragraph({
-    spacing: { after: 80 },
-    children: [new TextRun({ text: String(text ?? ''), size: 20 })],
+    spacing: { after: 64 },
+    children: [
+      new TextRun({
+        text: String(text ?? ''),
+        font: FONT.body,
+        size: 20,
+        color: INK.body,
+      }),
+    ],
   })
 }
 
 function muted(text) {
   return new Paragraph({
-    spacing: { after: 80 },
-    children: [new TextRun({ text: String(text ?? ''), size: 18, italics: true, color: '64748B' })],
+    spacing: { after: 64 },
+    children: [
+      new TextRun({
+        text: String(text ?? ''),
+        font: FONT.body,
+        size: 18,
+        color: INK.muted,
+      }),
+    ],
   })
 }
 
-function cell(text, { bold = false, width = 4680 } = {}) {
+function cell(text, { bold = false, width = 4680, header = false } = {}) {
   return new TableCell({
     borders: BORDERS,
     width: { size: width, type: WidthType.DXA },
+    shading: header ? { type: 'clear', fill: INK.tableHeadBg } : undefined,
     children: [
       new Paragraph({
+        spacing: { before: 40, after: 40 },
         children: [
           new TextRun({
             text: text == null || text === '' ? '—' : String(text),
-            bold,
-            size: 18,
+            bold: bold || header,
+            font: FONT.body,
+            size: header ? 18 : 17,
+            color: header ? INK.tableHead : INK.table,
           }),
         ],
       }),
@@ -83,7 +139,7 @@ function simpleTable(headers, rows) {
   const colW = Math.floor(PAGE_WIDTH / headers.length)
   const widths = headers.map(() => colW)
   const head = new TableRow({
-    children: headers.map((h, i) => cell(h, { bold: true, width: widths[i] })),
+    children: headers.map((h, i) => cell(h, { bold: true, header: true, width: widths[i] })),
   })
   const bodyRows = (rows || []).map(
     (row) =>
@@ -138,8 +194,8 @@ function chartParagraphs(images) {
             type: 'png',
             data: img.data,
             transformation: {
-              width: img.width || 540,
-              height: img.height || 320,
+              width: img.width || CHART_WIDTH,
+              height: img.height || CHART_HEIGHT,
             },
           }),
         ],
@@ -169,7 +225,7 @@ export async function captureChartImages() {
     try {
       const blob = await chartNodeToPngBlob(el, { title })
       const data = await blobToUint8Array(blob)
-      images.push({ title, chapter, data, width: 540, height: 320 })
+      images.push({ title, chapter, data, width: CHART_WIDTH, height: CHART_HEIGHT })
     } catch {
       // Skip charts that fail to render (zero size, etc.)
     }
@@ -203,8 +259,6 @@ export async function downloadAnalysisWordReport(snapshot) {
     fees = {},
     cardTypes = [],
     countries = [],
-    rawCols = [],
-    rawRows = [],
     chartImages = [],
     exportedAt = new Date(),
   } = snapshot
@@ -213,9 +267,16 @@ export async function downloadAnalysisWordReport(snapshot) {
 
   children.push(
     new Paragraph({
-      heading: HeadingLevel.TITLE,
-      spacing: { after: 120 },
-      children: [new TextRun({ text: labels.reportTitle || 'Transaction Analysis Report', bold: true })],
+      spacing: { after: 80 },
+      children: [
+        new TextRun({
+          text: labels.reportTitle || 'Transaction Analysis Report',
+          bold: true,
+          font: FONT.title,
+          size: 32,
+          color: INK.title,
+        }),
+      ],
     })
   )
   children.push(muted(`${labels.exportedAt || 'Exported'}: ${exportedAt.toLocaleString()}`))
@@ -279,7 +340,7 @@ export async function downloadAnalysisWordReport(snapshot) {
   }
   if (pivots.rate) {
     children.push(heading2(`${labels.rateByStatus || 'Rate by status'} (${timeFilters.rate})`))
-    const p = pivotToRows(pivots.rate, (v) => (v == null ? '—' : `${v}%`))
+    const p = pivotToRows(pivots.rate, (v) => (v == null ? '—' : formatPercentLabel(v)))
     children.push(...simpleTable(p.headers, p.rows))
   }
   if (pivots.amount) {
@@ -301,9 +362,9 @@ export async function downloadAnalysisWordReport(snapshot) {
         channelSr.map((r) => [
           r.channel,
           r.total,
-          `${r.srRate}%`,
-          `${r.declineRate}%`,
-          `${r.expiredRate}%`,
+          formatPercentLabel(r.srRate),
+          formatPercentLabel(r.declineRate),
+          formatPercentLabel(r.expiredRate),
         ])
       )
     )
@@ -316,9 +377,9 @@ export async function downloadAnalysisWordReport(snapshot) {
         paymentGroups.map((g) => [
           g.group,
           g.total,
-          `${g.srRate}%`,
-          `${g.declineRate}%`,
-          `${g.expiredRate}%`,
+          formatPercentLabel(g.srRate),
+          formatPercentLabel(g.declineRate),
+          formatPercentLabel(g.expiredRate),
         ])
       )
     )
@@ -344,7 +405,7 @@ export async function downloadAnalysisWordReport(snapshot) {
             r.reason,
             r.code || '—',
             r.count,
-            `${r.share}%`,
+            formatPercentLabel(r.share),
             r.amountLabel ?? r.amount,
           ])
         )
@@ -421,13 +482,6 @@ export async function downloadAnalysisWordReport(snapshot) {
   }
   children.push(...chartParagraphs(byChapter(chartImages, 'economics')))
 
-  // Chapter 7 — Appendix
-  children.push(heading1(labels.chapterAppendix || '7. Appendix'))
-  children.push(muted(labels.rawDataHint || 'First 100 filtered rows'))
-  if (rawCols.length && rawRows.length) {
-    children.push(...simpleTable(rawCols, rawRows))
-  }
-
   // Any uncategorized charts
   const known = new Set(['summary', 'trends', 'channels', 'failures', 'economics'])
   const other = (chartImages || []).filter((img) => !known.has(img.chapter))
@@ -437,11 +491,25 @@ export async function downloadAnalysisWordReport(snapshot) {
   }
 
   const doc = new Document({
+    styles: {
+      default: {
+        document: {
+          run: {
+            font: FONT.body,
+            size: 20,
+            color: INK.body,
+          },
+        },
+      },
+    },
     sections: [
       {
         properties: {
           page: {
-            margin: { top: 720, right: 720, bottom: 720, left: 720 },
+            size: {
+              orientation: PageOrientation.LANDSCAPE,
+            },
+            margin: { top: 540, right: 540, bottom: 540, left: 540 },
           },
         },
         children,

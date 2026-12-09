@@ -15,8 +15,11 @@ import {
 import { statusColor } from '../../config/analysisConfig.js'
 import ChartFrame from './ChartFrame.jsx'
 import {
+  ChartYAxisShell,
   formatCompactNumber,
   formatPercentLabel,
+  stackedSegmentLabelContent,
+  stackTotalLabelContent,
   truncateTick,
   valueLabelContent,
 } from './chartLabels.jsx'
@@ -75,18 +78,29 @@ export default function StatusTimeChart({
   const labelFmt = defaultLabelFormatter(valueKey, valueFormatter)
   const dense = statuses.length > 4 || chartData.length > 16
   const labelContent = valueLabelContent(labelFmt, { fontSize: dense ? 9 : 10 })
+  const isRate = valueKey === 'rate' || valueKey === 'srRate'
+  // Stacked bars: labels inside segments; totals above stack
+  const segmentLabelContent = stacked
+    ? stackedSegmentLabelContent(labelFmt, {
+        minValue: isRate ? 5 : 0,
+        minHeight: isRate ? 14 : 16,
+        fontSize: dense || isRate ? 9 : 10,
+      })
+    : labelContent
+  const totalLabelContent = stackTotalLabelContent(labelFmt, { fontSize: dense ? 9 : 10 })
   const showAllXTicks = chartData.length <= 24
-  // Always show point/segment labels by default (zeros skipped in renderer)
   const showPointLabels = true
-  const showTotalLabels = chartType === 'Bar'
+  const showTotalLabels = chartType === 'Bar' && (stacked || statuses.length > 1)
 
+  const yTitle = yAxisLabel || yLabel || ''
+  const hasYTitle = Boolean(yTitle)
   const common = {
     data: chartData,
     margin: {
       top: 40,
       right: 20,
-      left: yAxisLabel || yLabel ? 48 : 12,
-      bottom: xAxisLabel ? 40 : 28,
+      left: 8,
+      bottom: xAxisLabel ? 44 : 28,
     },
   }
 
@@ -103,7 +117,7 @@ export default function StatusTimeChart({
         tickFormatter={(v) => truncateTick(v, 14)}
         label={
           xAxisLabel
-            ? { value: xAxisLabel, position: 'insideBottom', offset: -4, fontSize: 11 }
+            ? { value: xAxisLabel, position: 'insideBottom', offset: -14, fontSize: 11 }
             : undefined
         }
       />
@@ -111,17 +125,7 @@ export default function StatusTimeChart({
         tick={{ fontSize: 11 }}
         domain={yMax != null ? [0, yMax] : undefined}
         tickFormatter={labelFmt}
-        width={yAxisLabel || yLabel ? 64 : 56}
-        label={
-          yAxisLabel || yLabel
-            ? {
-                value: yAxisLabel || yLabel,
-                angle: -90,
-                position: 'outsideLeft',
-                style: { textAnchor: 'middle', fontSize: 11 },
-              }
-            : undefined
-        }
+        width={isRate ? 58 : 48}
       />
       <Tooltip
         formatter={(v, name) => [valueFormatter(v), name]}
@@ -185,12 +189,11 @@ export default function StatusTimeChart({
               fill={statusColor(status)}
               radius={stacked ? [0, 0, 0, 0] : [3, 3, 0, 0]}
             >
-              {showPointLabels ? <LabelList dataKey={status} content={labelContent} /> : null}
-              {showTotalLabels && isLast && (stacked || statuses.length > 1) ? (
-                <LabelList
-                  dataKey="__total"
-                  content={(props) => labelContent({ ...props, offset: stacked ? 10 : 14 })}
-                />
+              {showPointLabels ? (
+                <LabelList dataKey={status} content={segmentLabelContent} />
+              ) : null}
+              {showTotalLabels && isLast ? (
+                <LabelList dataKey="__total" content={totalLabelContent} />
               ) : null}
             </Bar>
           )
@@ -206,10 +209,12 @@ export default function StatusTimeChart({
 
   return (
     <ChartFrame title={title} legendItems={legendItems} exportChapter={exportChapter}>
-      <div className="h-[440px] w-full text-slate-600 dark:text-slate-300">
-        <ResponsiveContainer width="100%" height="100%">
-          {chart}
-        </ResponsiveContainer>
+      <div className="h-[440px] w-full text-slate-200">
+        <ChartYAxisShell label={hasYTitle ? yTitle : ''}>
+          <ResponsiveContainer width="100%" height="100%">
+            {chart}
+          </ResponsiveContainer>
+        </ChartYAxisShell>
       </div>
     </ChartFrame>
   )

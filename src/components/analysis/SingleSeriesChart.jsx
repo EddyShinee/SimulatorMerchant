@@ -14,17 +14,26 @@ import {
 } from 'recharts'
 import ChartFrame from './ChartFrame.jsx'
 import {
+  ChartYAxisShell,
   formatCompactNumber,
   formatPercentLabel,
   truncateTick,
-  valueLabelContent,
 } from './chartLabels.jsx'
+
+/** High-contrast labels that stay visible in dark UI and Word/PNG export. */
+const LABEL_STYLE = {
+  fill: '#f8fafc',
+  fontSize: 11,
+  fontWeight: 700,
+  paintOrder: 'stroke',
+  stroke: '#0f172a',
+  strokeWidth: 3,
+}
 
 function resolveFormatter(valueFormatter, yKey) {
   if (typeof valueFormatter === 'function') {
     return (v) => {
       const formatted = valueFormatter(v)
-      // Prefer compact labels on-chart; keep full value for tooltip via valueFormatter
       if (typeof formatted === 'string' && formatted.includes('%')) return formatPercentLabel(v)
       if (typeof formatted === 'string' && /VND/i.test(formatted)) return formatCompactNumber(v)
       return formatCompactNumber(v)
@@ -52,12 +61,18 @@ export default function SingleSeriesChart({
 
   const name = seriesName || yKey || 'Value'
   const labelFmt = resolveFormatter(valueFormatter, yKey)
-  const labelContent = valueLabelContent(labelFmt)
+  const isPercent = /rate|pct|percent/i.test(yKey || '') || /%/.test(String(yAxisLabel || ''))
   const showAllXTicks = data.length <= 24
+  const hasYTitle = Boolean(yAxisLabel)
 
   const common = {
     data,
-    margin: { top: 28, right: 20, left: 8, bottom: xAxisLabel ? 36 : 28 },
+    margin: {
+      top: 36,
+      right: 24,
+      left: 8,
+      bottom: xAxisLabel ? 44 : 28,
+    },
   }
 
   const axes = (
@@ -73,7 +88,7 @@ export default function SingleSeriesChart({
         tickFormatter={(v) => truncateTick(v, 16)}
         label={
           xAxisLabel
-            ? { value: xAxisLabel, position: 'insideBottom', offset: -2, fontSize: 11 }
+            ? { value: xAxisLabel, position: 'insideBottom', offset: -14, fontSize: 11 }
             : undefined
         }
       />
@@ -81,23 +96,23 @@ export default function SingleSeriesChart({
         tick={{ fontSize: 11 }}
         domain={yMax != null ? [0, yMax] : undefined}
         tickFormatter={labelFmt}
-        width={56}
-        label={
-          yAxisLabel
-            ? {
-                value: yAxisLabel,
-                angle: -90,
-                position: 'insideLeft',
-                style: { textAnchor: 'middle', fontSize: 11 },
-              }
-            : undefined
-        }
+        width={isPercent ? 58 : 48}
       />
       <Tooltip
-        formatter={(v) => [valueFormatter(v), name]}
+        formatter={(v) => [isPercent ? formatPercentLabel(v) : valueFormatter(v), name]}
         labelFormatter={(label) => String(label)}
       />
     </>
+  )
+
+  const valueLabels = (
+    <LabelList
+      dataKey={yKey}
+      position="top"
+      offset={8}
+      style={LABEL_STYLE}
+      formatter={(v) => labelFmt(v)}
+    />
   )
 
   let chart
@@ -105,8 +120,14 @@ export default function SingleSeriesChart({
     chart = (
       <BarChart {...common}>
         {axes}
-        <Bar dataKey={yKey} name={name} fill={color} radius={[4, 4, 0, 0]}>
-          <LabelList dataKey={yKey} content={labelContent} />
+        <Bar
+          dataKey={yKey}
+          name={name}
+          fill={color}
+          radius={[4, 4, 0, 0]}
+          isAnimationActive={false}
+        >
+          {valueLabels}
         </Bar>
       </BarChart>
     )
@@ -121,8 +142,9 @@ export default function SingleSeriesChart({
           stroke={color}
           fill={color}
           fillOpacity={0.35}
+          isAnimationActive={false}
         >
-          <LabelList dataKey={yKey} content={labelContent} />
+          {valueLabels}
         </Area>
       </AreaChart>
     )
@@ -130,8 +152,17 @@ export default function SingleSeriesChart({
     chart = (
       <LineChart {...common}>
         {axes}
-        <Line type="monotone" dataKey={yKey} name={name} stroke={color} dot={{ r: 3 }}>
-          <LabelList dataKey={yKey} content={labelContent} />
+        <Line
+          type="monotone"
+          dataKey={yKey}
+          name={name}
+          stroke={color}
+          strokeWidth={2}
+          dot={{ r: 4, fill: color, strokeWidth: 0 }}
+          activeDot={{ r: 5 }}
+          isAnimationActive={false}
+        >
+          {valueLabels}
         </Line>
       </LineChart>
     )
@@ -139,10 +170,12 @@ export default function SingleSeriesChart({
 
   return (
     <ChartFrame title={title} legendItems={[{ label: name, color }]} exportChapter={exportChapter}>
-      <div className="h-[400px] w-full text-slate-600 dark:text-slate-300">
-        <ResponsiveContainer width="100%" height="100%">
-          {chart}
-        </ResponsiveContainer>
+      <div className="h-[400px] w-full text-slate-200">
+        <ChartYAxisShell label={hasYTitle ? yAxisLabel : ''}>
+          <ResponsiveContainer width="100%" height="100%">
+            {chart}
+          </ResponsiveContainer>
+        </ChartYAxisShell>
       </div>
     </ChartFrame>
   )

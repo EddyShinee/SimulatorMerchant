@@ -32,7 +32,9 @@ import SingleSeriesChart from './analysis/SingleSeriesChart.jsx'
 import AmountPieChart from './analysis/AmountPieChart.jsx'
 import FunnelChart from './analysis/FunnelChart.jsx'
 import ChannelSrChart from './analysis/ChannelSrChart.jsx'
+import ChannelStatusChart from './analysis/ChannelStatusChart.jsx'
 import CopyTableButton, { MetricsExportBar, TableToolbar } from './analysis/CopyTableButton.jsx'
+import { formatPercentLabel } from './analysis/chartLabels.jsx'
 import {
   captureChartImages,
   downloadAnalysisWordReport,
@@ -321,31 +323,6 @@ export default function AnalysisDashboard({ rows, meta }) {
     setDateTo(toDateInputValue(profileAll.dateMax))
   }
 
-  const rawCols = useMemo(() => {
-    const skip = new Set([
-      'parsedDateTime',
-      'status',
-      'transactionAmount',
-      'totalAmount',
-      'feeAmount',
-      'mdrAmount',
-      'transFeesAmount',
-      'vatAmount',
-      'netAmount',
-      'channel',
-      'paymentGroup',
-      'cardType',
-      'country',
-      'invoiceNo',
-      'responseCode',
-      'responseDescription',
-      'merchantName',
-    ])
-    return Object.keys(filteredRows[0] || {})
-      .filter((k) => !skip.has(k))
-      .slice(0, 12)
-  }, [filteredRows])
-
   const handleExportWord = async () => {
     setWordBusy(true)
     try {
@@ -364,9 +341,15 @@ export default function AnalysisDashboard({ rows, meta }) {
           ]
         : []
       const conversionKpis = [
-        { label: t('analysis.insights.srRate'), value: `${conversion.srRate}%` },
-        { label: t('analysis.insights.declineRate'), value: `${conversion.declineRate}%` },
-        { label: t('analysis.insights.expiredRate'), value: `${conversion.expiredRate}%` },
+        { label: t('analysis.insights.srRate'), value: formatPercentLabel(conversion.srRate) },
+        {
+          label: t('analysis.insights.declineRate'),
+          value: formatPercentLabel(conversion.declineRate),
+        },
+        {
+          label: t('analysis.insights.expiredRate'),
+          value: formatPercentLabel(conversion.expiredRate),
+        },
         { label: t('analysis.insights.refundCount'), value: conversion.refund },
       ]
       if (hasAmount) {
@@ -401,7 +384,6 @@ export default function AnalysisDashboard({ rows, meta }) {
           chapterChannels: t('analysis.insights.chapterChannels'),
           chapterFailures: t('analysis.insights.chapterFailures'),
           chapterEconomics: t('analysis.insights.chapterEconomics'),
-          chapterAppendix: t('analysis.insights.chapterAppendix'),
           profile: t('analysis.insights.profile'),
           totalAmount: t('analysis.insights.totalAmount'),
           approved: t('analysis.insights.approved'),
@@ -425,7 +407,6 @@ export default function AnalysisDashboard({ rows, meta }) {
           fees: t('analysis.insights.fees'),
           cardType: t('analysis.insights.cardType'),
           country: t('analysis.insights.country'),
-          rawDataHint: t('analysis.insights.rawDataHint'),
           noRejected: t('analysis.insights.noRejected'),
           otherCharts: t('analysis.insights.otherCharts'),
         },
@@ -463,7 +444,7 @@ export default function AnalysisDashboard({ rows, meta }) {
           ? {
               count: rejectedInsights.count,
               amountLabel: formatVnd(rejectedInsights.totalAmount),
-              shareLabel: `${rejectedInsights.rejectRate}%`,
+              shareLabel: formatPercentLabel(rejectedInsights.rejectRate),
               byReasonAll: (rejectedInsights.byReasonAll || []).map((r) => ({
                 ...r,
                 amountLabel: formatVnd(r.amount),
@@ -492,8 +473,6 @@ export default function AnalysisDashboard({ rows, meta }) {
         },
         cardTypes,
         countries,
-        rawCols,
-        rawRows: filteredRows.slice(0, 100).map((row) => rawCols.map((col) => row[col])),
         chartImages,
       })
       toast.success(t('analysis.insights.wordExported'))
@@ -738,9 +717,15 @@ export default function AnalysisDashboard({ rows, meta }) {
           <MetricsExportBar
             title={t('analysis.insights.conversion')}
             items={[
-              { label: t('analysis.insights.srRate'), value: `${conversion.srRate}%` },
-              { label: t('analysis.insights.declineRate'), value: `${conversion.declineRate}%` },
-              { label: t('analysis.insights.expiredRate'), value: `${conversion.expiredRate}%` },
+              { label: t('analysis.insights.srRate'), value: formatPercentLabel(conversion.srRate) },
+              {
+                label: t('analysis.insights.declineRate'),
+                value: formatPercentLabel(conversion.declineRate),
+              },
+              {
+                label: t('analysis.insights.expiredRate'),
+                value: formatPercentLabel(conversion.expiredRate),
+              },
               { label: t('analysis.insights.refundCount'), value: conversion.refund },
               ...(hasAmount
                 ? [
@@ -769,9 +754,18 @@ export default function AnalysisDashboard({ rows, meta }) {
             ]}
           />
           <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Metric label={t('analysis.insights.srRate')} value={`${conversion.srRate}%`} />
-            <Metric label={t('analysis.insights.declineRate')} value={`${conversion.declineRate}%`} />
-            <Metric label={t('analysis.insights.expiredRate')} value={`${conversion.expiredRate}%`} />
+            <Metric
+              label={t('analysis.insights.srRate')}
+              value={formatPercentLabel(conversion.srRate)}
+            />
+            <Metric
+              label={t('analysis.insights.declineRate')}
+              value={formatPercentLabel(conversion.declineRate)}
+            />
+            <Metric
+              label={t('analysis.insights.expiredRate')}
+              value={formatPercentLabel(conversion.expiredRate)}
+            />
             <Metric label={t('analysis.insights.refundCount')} value={conversion.refund} />
             {hasAmount && (
               <>
@@ -859,10 +853,11 @@ export default function AnalysisDashboard({ rows, meta }) {
               valueKey="rate"
               stacked
               yMax={100}
-              valueFormatter={(v) => `${v}%`}
+              valueFormatter={(v) => formatPercentLabel(v)}
               xAxisLabel={t('analysis.insights.timeAxis')}
               yAxisLabel={t('analysis.insights.rateAxis')}
-             exportChapter="trends"  />
+              exportChapter="trends"
+            />
             <details className="mt-4">
               <summary className="cursor-pointer text-sm text-brand-600">
                 {t('analysis.insights.viewTable')}
@@ -870,7 +865,7 @@ export default function AnalysisDashboard({ rows, meta }) {
               <div className="mt-2">
                 <PivotTable
                   pivot={pivotTable(rateData, 'bucket', 'status', 'rate')}
-                  valueFormat={(v) => `${v}%`}
+                  valueFormat={(v) => formatPercentLabel(v)}
                 />
               </div>
             </details>
@@ -985,11 +980,12 @@ export default function AnalysisDashboard({ rows, meta }) {
                 title={t('analysis.insights.srRateTitle')}
                 color="#F77F00"
                 yMax={100}
-                valueFormatter={(v) => `${v}%`}
+                valueFormatter={(v) => formatPercentLabel(v)}
                 seriesName={t('analysis.insights.srRate')}
                 xAxisLabel={t('analysis.insights.timeAxis')}
                 yAxisLabel={t('analysis.insights.srRate')}
-             exportChapter="trends" />
+                exportChapter="trends"
+              />
             </div>
           </div>
         </Section>
@@ -1005,13 +1001,11 @@ export default function AnalysisDashboard({ rows, meta }) {
         <Section title={`📡 ${t('analysis.insights.channel')}`}>
           <ChannelSrChart data={channelSr} title={t('analysis.insights.channelSr')}  exportChapter="channels" />
           <div className="mt-6">
-            <StatusTimeChart
+            <ChannelStatusChart
               data={channelStatus}
-              chartType="Bar"
               title={t('analysis.insights.channelCount')}
-              xAxisLabel={t('analysis.insights.channelCol')}
-              yAxisLabel={t('analysis.insights.countAxis')}
-             exportChapter="channels" />
+              exportChapter="channels"
+            />
           </div>
           {hasAmount && channelAmount.length > 0 && (
             <div className="mt-6">
@@ -1072,9 +1066,9 @@ export default function AnalysisDashboard({ rows, meta }) {
                 rows={channelSr.map((row) => [
                   row.channel,
                   row.total,
-                  `${row.srRate}%`,
-                  `${row.declineRate}%`,
-                  `${row.expiredRate}%`,
+                  formatPercentLabel(row.srRate),
+                  formatPercentLabel(row.declineRate),
+                  formatPercentLabel(row.expiredRate),
                 ])}
               >
                 <div className="overflow-x-auto">
@@ -1093,9 +1087,13 @@ export default function AnalysisDashboard({ rows, meta }) {
                         <tr key={row.channel} className="border-b border-slate-100 dark:border-slate-800">
                           <td className="px-2 py-1 font-mono">{row.channel}</td>
                           <td className="px-2 py-1 text-right">{row.total}</td>
-                          <td className="px-2 py-1 text-right">{row.srRate}%</td>
-                          <td className="px-2 py-1 text-right">{row.declineRate}%</td>
-                          <td className="px-2 py-1 text-right">{row.expiredRate}%</td>
+                          <td className="px-2 py-1 text-right">{formatPercentLabel(row.srRate)}</td>
+                          <td className="px-2 py-1 text-right">
+                            {formatPercentLabel(row.declineRate)}
+                          </td>
+                          <td className="px-2 py-1 text-right">
+                            {formatPercentLabel(row.expiredRate)}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -1129,11 +1127,12 @@ export default function AnalysisDashboard({ rows, meta }) {
               title={t('analysis.insights.hourlySr')}
               color="#22c55e"
               yMax={100}
-              valueFormatter={(v) => `${v}%`}
+              valueFormatter={(v) => formatPercentLabel(v)}
               seriesName={t('analysis.insights.srRate')}
               xAxisLabel={t('analysis.insights.hourAxis')}
               yAxisLabel={t('analysis.insights.srRate')}
-             exportChapter="channels" />
+              exportChapter="channels"
+            />
           </div>
         </Section>
       )}
@@ -1150,7 +1149,7 @@ export default function AnalysisDashboard({ rows, meta }) {
             <Metric label={t('analysis.insights.rejectedCount')} value={rejectedInsights.count} />
             <Metric
               label={t('analysis.insights.rejectedRate')}
-              value={`${rejectedInsights.rejectRate}%`}
+              value={formatPercentLabel(rejectedInsights.rejectRate)}
             />
             <Metric
               label={t('analysis.insights.rejectedAmount')}
@@ -1254,7 +1253,7 @@ export default function AnalysisDashboard({ rows, meta }) {
                 row.reason,
                 row.code || '—',
                 row.count,
-                `${row.share}%`,
+                formatPercentLabel(row.share),
                 formatVnd(row.amount),
               ])}
             >
@@ -1275,7 +1274,7 @@ export default function AnalysisDashboard({ rows, meta }) {
                         <td className="px-2 py-1">{row.reason}</td>
                         <td className="px-2 py-1 font-mono">{row.code || '—'}</td>
                         <td className="px-2 py-1 text-right">{row.count}</td>
-                        <td className="px-2 py-1 text-right">{row.share}%</td>
+                        <td className="px-2 py-1 text-right">{formatPercentLabel(row.share)}</td>
                         <td className="px-2 py-1 text-right">{formatVnd(row.amount)}</td>
                       </tr>
                     ))}
@@ -1512,43 +1511,6 @@ export default function AnalysisDashboard({ rows, meta }) {
         </Section>
       )}
 
-      </Chapter>
-
-      <Chapter
-        title={t('analysis.insights.chapterAppendix')}
-        subtitle={t('analysis.insights.chapterAppendixSub')}
-      >
-      <Section title={`📋 ${t('analysis.insights.rawData')}`} defaultOpen={false}>
-        <TableToolbar
-          headers={rawCols}
-          rows={filteredRows.slice(0, 100).map((row) => rawCols.map((col) => row[col]))}
-        >
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-700">
-                  {rawCols.map((col) => (
-                    <th key={col} className="whitespace-nowrap px-2 py-1 text-left font-semibold">
-                      {col}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {filteredRows.slice(0, 100).map((row, i) => (
-                  <tr key={i} className="border-b border-slate-100 dark:border-slate-800">
-                    {rawCols.map((col) => (
-                      <td key={col} className="whitespace-nowrap px-2 py-1">
-                        {row[col]}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </TableToolbar>
-      </Section>
       </Chapter>
     </div>
     </ReportExportContext.Provider>
